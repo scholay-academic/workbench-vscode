@@ -56,8 +56,8 @@ function said(en: string, vars: Record<string, string | number> = {}, at: "start
   return new RegExp(at === "start" ? `^${pattern}` : pattern);
 }
 
-const tests: { name: string; fn: () => Promise<void> }[] = [];
-const test = (name: string, fn: () => Promise<void>) => tests.push({ name, fn });
+const tests: { name: string; fn: () => Promise<void>; minutes: number }[] = [];
+const test = (name: string, fn: () => Promise<void>, minutes = 5) => tests.push({ name, fn, minutes });
 
 async function until<T>(what: string, fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;
@@ -268,7 +268,9 @@ async function buildAndOpen(purpose: string, extension: string): Promise<boolean
   if (b.status !== "candidate") {
     const log = await client.call<{ text: string }>("outputs.log", { projectId, buildId: b.id }).catch(() => ({ text: "" }));
     const missing = /The font "([^"]+)" cannot be found/.exec(log.text)?.[1];
-    if (extension === ".pdf" && process.platform !== "darwin" && missing && templateFonts.includes(missing)) {
+    // The fonts are macOS's, and Songti SC, Heiti SC and Kaiti SC are fonts macOS downloads on demand: a macOS
+    // runner does not have them either.
+    if (extension === ".pdf" && missing && templateFonts.includes(missing)) {
       console.log(`    SKIPPED on ${process.platform}: the engine's paper template names the macOS font "${missing}", which this system does not have, so XeLaTeX made no PDF (the template's gap, not the extension's)`);
       return false;
     }
@@ -361,7 +363,9 @@ test("a PDF is built with progress, and the PDF it made is opened through the en
   const names = build.steps.map((x) => x.name);
   assert.ok(api.builds.shownSteps.length > 0, "the progress named at least one step");
   for (const n of api.builds.shownSteps) assert.ok(names.includes(n), `${n} is one of the build's steps (${names.join(", ")})`);
-});
+  // XeLaTeX on a macOS runner looked for the template's fonts for some sixteen minutes before it said they were
+  // missing (seen in the main repository's CI too).
+}, 25);
 
 test("the Word copy is built, and the document it made is opened through the engine", async () => {
   await buildAndOpen("editable-copy", ".docx");
@@ -835,10 +839,11 @@ export async function run() {
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      // A test that hangs (a build that never ends) fails by itself after five minutes, and the others still run.
+      // A test that hangs (a build that never ends) fails by itself after its minutes (five, unless it says), and
+      // the others still run.
       await Promise.race([
         t.fn(),
-        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("the test did not end within five minutes")), 300_000))),
+        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`the test did not end within ${t.minutes} minutes`)), t.minutes * 60_000))),
       ]);
       console.log(`  ✔ ${t.name} (${Date.now() - started} ms)`);
     } catch (e: any) {
