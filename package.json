@@ -1,0 +1,265 @@
+{
+  "name": "scholay-workbench",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.1.0",
+  "publisher": "scholay-workbench",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scholay-workbench/workbench-vscode.git"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:scholay.project.json"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Scholay Workbench",
+      "properties": {
+        "scholay.dataFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "%config.dataFolder%"
+        },
+        "scholay.enginePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "%config.enginePath%"
+        },
+        "scholay.nodePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "%config.nodePath%"
+        },
+        "scholay.recordOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%config.recordOnSave%"
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "scholay",
+          "title": "%container.title%",
+          "icon": "media/scholay.svg"
+        }
+      ]
+    },
+    "views": {
+      "scholay": [
+        {
+          "id": "scholay.project",
+          "name": "%view.project%"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "scholay.project",
+        "contents": "%view.project.welcome%"
+      }
+    ],
+    "commands": [
+      {
+        "command": "scholay.refresh",
+        "title": "%command.refresh%",
+        "category": "Scholay",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "scholay.recordVersion",
+        "title": "%command.recordVersion%",
+        "category": "Scholay",
+        "icon": "$(history)"
+      },
+      {
+        "command": "scholay.build",
+        "title": "%command.build%",
+        "category": "Scholay",
+        "icon": "$(package)"
+      },
+      {
+        "command": "scholay.openOutput",
+        "title": "%command.openOutput%",
+        "category": "Scholay"
+      },
+      {
+        "command": "scholay.revealOutput",
+        "title": "%command.revealOutput%",
+        "category": "Scholay"
+      },
+      {
+        "command": "scholay.showChange",
+        "title": "%command.showChange%",
+        "category": "Scholay",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "scholay.acceptChange",
+        "title": "%command.acceptChange%",
+        "category": "Scholay",
+        "icon": "$(check)"
+      },
+      {
+        "command": "scholay.declineChange",
+        "title": "%command.declineChange%",
+        "category": "Scholay",
+        "icon": "$(close)"
+      },
+      {
+        "command": "scholay.keepHeld",
+        "title": "%command.keepHeld%",
+        "category": "Scholay",
+        "icon": "$(check)"
+      },
+      {
+        "command": "scholay.undoHeld",
+        "title": "%command.undoHeld%",
+        "category": "Scholay",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "scholay.checkCitations",
+        "title": "%command.checkCitations%",
+        "category": "Scholay"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "scholay.recordVersion",
+          "when": "view == scholay.project",
+          "group": "navigation@1"
+        },
+        {
+          "command": "scholay.build",
+          "when": "view == scholay.project",
+          "group": "navigation@2"
+        },
+        {
+          "command": "scholay.refresh",
+          "when": "view == scholay.project",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "scholay.showChange",
+          "when": "view == scholay.project && viewItem == proposal-file",
+          "group": "inline@1"
+        },
+        {
+          "command": "scholay.acceptChange",
+          "when": "view == scholay.project && viewItem == proposal",
+          "group": "inline@1"
+        },
+        {
+          "command": "scholay.declineChange",
+          "when": "view == scholay.project && viewItem == proposal",
+          "group": "inline@2"
+        },
+        {
+          "command": "scholay.keepHeld",
+          "when": "view == scholay.project && viewItem =~ /^held/",
+          "group": "inline@1"
+        },
+        {
+          "command": "scholay.undoHeld",
+          "when": "view == scholay.project && viewItem == held",
+          "group": "inline@2"
+        },
+        {
+          "command": "scholay.build",
+          "when": "view == scholay.project && viewItem == purpose",
+          "group": "inline@1"
+        },
+        {
+          "command": "scholay.revealOutput",
+          "when": "view == scholay.project && viewItem == output",
+          "group": "inline@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "scholay.showChange",
+          "when": "false"
+        },
+        {
+          "command": "scholay.acceptChange",
+          "when": "false"
+        },
+        {
+          "command": "scholay.declineChange",
+          "when": "false"
+        },
+        {
+          "command": "scholay.keepHeld",
+          "when": "false"
+        },
+        {
+          "command": "scholay.undoHeld",
+          "when": "false"
+        },
+        {
+          "command": "scholay.openOutput",
+          "when": "false"
+        },
+        {
+          "command": "scholay.revealOutput",
+          "when": "false"
+        },
+        {
+          "command": "scholay.recordVersion",
+          "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.build",
+          "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.checkCitations",
+          "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.refresh",
+          "when": "scholay.isProject"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "i18n:check": "node scripts/i18n-check.mjs",
+    "unit": "node --import tsx --test \"tests/unit/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run i18n:check && npm run unit",
+    "test": "npm run build && node scripts/integration.mjs",
+    "package": "npm run build && node -e \"require('fs').mkdirSync('dist-vsix',{recursive:true})\" && vsce package --no-dependencies --out dist-vsix/scholay-workbench.vsix",
+    "sync:locales": "node scripts/sync-locales.mjs"
+  },
+  "dependencies": {
+    "@scholay-workbench/protocol": "file:/private/tmp/claude-501/s/255479322200/scratchpad/wave2/protocol"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/vscode": "1.100.0",
+    "@vscode/test-electron": "3.1.0",
+    "@vscode/vsce": "3.9.2",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

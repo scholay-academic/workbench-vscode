@@ -1,0 +1,22 @@
+{
+  "displayName": "Scholay Workbench",
+  "description": "Write a Scholay Workbench project in VS Code: its parts, versions, citations and builds, through Scholay's engine.",
+  "config.dataFolder": "Scholay's data folder: the engine for this folder is started, or attached to if it runs. Empty: the engine's default (`SCHOLAY_DATA_DIR`, else the system's application data folder).",
+  "config.enginePath": "The engine's script (`engine.mjs`). Empty: the engine the project's vault carries (`.obsidian/plugins/scholay-workbench/engine.mjs`).",
+  "config.nodePath": "The Node the engine is started with (23.3 or later). Empty: the usual places, then `node` on the path.",
+  "config.recordOnSave": "Take a saved chapter in as a version at once (a fixed point). Off: only when Record a version now is run.",
+  "container.title": "Scholay",
+  "view.project": "Project",
+  "view.project.welcome": "This folder is not a Scholay project, or the engine could not be reached.\n[Refresh](command:scholay.refresh)",
+  "command.refresh": "Refresh",
+  "command.recordVersion": "Record a version now",
+  "command.build": "Build…",
+  "command.openOutput": "Open the output",
+  "command.revealOutput": "Show the output in the file manager",
+  "command.showChange": "Show the change",
+  "command.acceptChange": "Accept and record as a version",
+  "command.declineChange": "Decline",
+  "command.keepHeld": "Keep as a version",
+  "command.undoHeld": "Undo",
+  "command.checkCitations": "Show the citation problems"
+}

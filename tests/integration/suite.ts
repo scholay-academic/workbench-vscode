@@ -1,0 +1,298 @@
+/**
+ * Run inside a VS Code downloaded for testing (scripts/integration.mjs), with the extension under development, a
+ * project made by a real engine through its operations, and that engine's data folder in the user settings. A test
+ * client of the same engine (door 1, from the lock) makes proposals as an assistant would and checks the records
+ * independently of the extension. Nothing here stands in for the engine.
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import * as vscode from "vscode";
+import { EngineClient } from "@scholay-workbench/protocol/socket";
+import type { Api } from "../../src/extension";
+
+const data = process.env.SCHOLAY_TEST_DATA!;
+const projectId = process.env.SCHOLAY_TEST_PROJECT!;
+const chapterRel = process.env.SCHOLAY_TEST_CHAPTER!;
+const root = process.env.SCHOLAY_TEST_ROOT!;
+const chapterFile = path.join(root, chapterRel);
+const chapterUri = vscode.Uri.file(chapterFile);
+
+const tests: { name: string; fn: () => Promise<void> }[] = [];
+const test = (name: string, fn: () => Promise<void>) => tests.push({ name, fn });
+
+async function until<T>(what: string, fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, ms = 20_000): Promise<T> {
+  const end = Date.now() + ms;
+  let last: unknown;
+  while (Date.now() < end) {
+    try {
+      const v = await fn();
+      if (v) return v as T;
+    } catch (e) {
+      last = e;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for ${what}${last ? `: ${String(last)}` : ""}`);
+}
+
+let api: Api;
+let client: EngineClient;
+
+const labelOf = (i: vscode.TreeItem) => (typeof i.label === "string" ? i.label : (i.label?.label ?? ""));
+async function children(label?: string) {
+  const roots = await api.tree.getChildren();
+  if (!label) return roots;
+  const r = roots.find((x) => labelOf(x).startsWith(label));
+  assert.ok(r, `no section ${label} in ${roots.map(labelOf).join(", ")}`);
+  return api.tree.getChildren(r);
+}
+
+const history = () => client.call<any[]>("manuscript.history", { projectId });
+
+test("the extension starts the engine for the data folder in its settings and finds the project", async () => {
+  const ext = vscode.extensions.getExtension<Api>("scholay-workbench.scholay-workbench");
+  assert.ok(ext, "the extension is installed for development");
+  api = await ext.activate();
+  await api.link.ensure();
+  assert.equal(api.link.dataDir, data);
+  assert.equal(api.link.started, true, "no engine ran, so the extension started one");
+  const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
+  process.kill(lock.pid, 0);
+  assert.equal((await api.project.get())?.id, projectId);
+  const c = await EngineClient.connect(lock.port, lock.token, {}, "integration check");
+  client = c.client;
+  const connections = JSON.stringify(await client.call("engine.connections"));
+  assert.ok(connections.includes("vscode"), connections);
+});
+
+test("the side bar shows parts, versions, the citation check's counts and purposes, read from the engine", async () => {
+  await api.refresh();
+  assert.deepEqual((await children()).map(labelOf), ["Parts", "Versions", "Citations", "Builds"]);
+  const parts = await children("Parts");
+  assert.equal(labelOf(parts[0]), "Introduction");
+  assert.equal(parts[0].resourceUri?.fsPath, chapterFile);
+  const versions = await children("Versions");
+  assert.match(labelOf(versions[0]), /^Version 1 of /);
+  assert.equal(versions[0].description, "by hand");
+  const citations = (await children("Citations")).map(labelOf);
+  assert.deepEqual(citations, ["Cited and found (1)", "Cited with no record (1)", "In this project but not cited (0)"]);
+  const purposes = (await children("Builds")).map(labelOf);
+  const listed = (await client.call<{ purposes: { name: string }[] }>("purposes.list", { projectId })).purposes.map((p) => p.name);
+  assert.deepEqual(purposes, listed);
+});
+
+test("the citation check's problem is in the Problems panel, where the key is", async () => {
+  const ds = await until("a diagnostic for nobody2019", () => {
+    const d = vscode.languages.getDiagnostics(chapterUri);
+    return d.length ? d : null;
+  });
+  const missing = ds.find((d) => d.message.includes("@nobody2019"));
+  assert.ok(missing, ds.map((d) => d.message).join(" | "));
+  assert.equal(missing.source, "Scholay");
+  assert.equal(missing.severity, vscode.DiagnosticSeverity.Warning);
+  const doc = await vscode.workspace.openTextDocument(chapterUri);
+  assert.equal(doc.getText(missing.range), "[@nobody2019]");
+  const noFile = ds.find((d) => d.code === "no-file");
+  assert.ok(noFile && doc.getText(noFile.range) === "[@smith2020, p. 3]", "the cited record has no file; said as information");
+});
+
+test("hovering a citation shows the record it stands for", async () => {
+  const doc = await vscode.workspace.openTextDocument(chapterUri);
+  await vscode.window.showTextDocument(doc);
+  const at = doc.positionAt(doc.getText().indexOf("smith2020") + 2);
+  const hovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", chapterUri, at);
+  const text = hovers.flatMap((h) => h.contents.map((c) => (typeof c === "string" ? c : (c as vscode.MarkdownString).value))).join("\n");
+  assert.match(text, /On Testing Editors/);
+  assert.match(text, /The record has no file to open/);
+  const atMissing = doc.positionAt(doc.getText().indexOf("nobody2019") + 2);
+  const h2 = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", chapterUri, atMissing);
+  const t2 = h2.flatMap((h) => h.contents.map((c) => (typeof c === "string" ? c : (c as vscode.MarkdownString).value))).join("\n");
+  assert.match(t2, /No record has the key @nobody2019/);
+});
+
+test("typing a citation offers keys from the library, by key and by title", async () => {
+  const doc = await vscode.workspace.openTextDocument(chapterUri);
+  const editor = await vscode.window.showTextDocument(doc);
+  const end = doc.lineAt(doc.lineCount - 1).range.end;
+  await editor.edit((e) => e.insert(end, "\nMore writing, see [@smi"));
+  const pos = doc.lineAt(doc.lineCount - 1).range.end;
+  const list = await vscode.commands.executeCommand<vscode.CompletionList>("vscode.executeCompletionItemProvider", chapterUri, pos, "@");
+  const keys = list.items.map((i) => (typeof i.label === "string" ? i.label : i.label.label));
+  assert.ok(keys.includes("smith2020"), keys.join(","));
+  assert.ok(!keys.includes("doe2021"), "the engine filtered by the query");
+  // By title: the engine matches what the key does not contain.
+  await editor.edit((e) => e.replace(new vscode.Range(pos.translate(0, -3), pos), "Records"));
+  const pos2 = doc.lineAt(doc.lineCount - 1).range.end;
+  const list2 = await vscode.commands.executeCommand<vscode.CompletionList>("vscode.executeCompletionItemProvider", chapterUri, pos2);
+  assert.ok(list2.items.some((i) => (typeof i.label === "string" ? i.label : i.label.label) === "doe2021"));
+  // Finish the sentence as a writer would.
+  await editor.edit((e) => e.replace(new vscode.Range(pos2.translate(0, -"Records".length), pos2), "doe2021]."));
+});
+
+test("a save is taken in by the engine as a version written by hand", async () => {
+  const doc = await vscode.workspace.openTextDocument(chapterUri);
+  const before = (await history()).filter((r) => r.version !== null).length;
+  const recorded = new Promise((resolve) => {
+    const sub = api.writing.onDidRecord((r) => {
+      if (r.adopted) {
+        sub.dispose();
+        resolve(r);
+      }
+    });
+  });
+  assert.ok(await doc.save());
+  await Promise.race([recorded, new Promise((_, reject) => setTimeout(() => reject(new Error("no version was recorded")), 15_000))]);
+  const rows = await history();
+  assert.equal(rows.filter((r) => r.version !== null).length, before + 1);
+  assert.equal(rows[0].change.acceptedVia, "hand");
+  assert.deepEqual(rows[0].change.paths, [chapterRel]);
+  assert.match(fs.readFileSync(chapterFile, "utf8"), /see \[@doe2021\]\./);
+  // The check now finds both works.
+  await until("the side bar to count two cited works", async () => {
+    await api.refresh();
+    return (await children("Citations")).map(labelOf).includes("Cited and found (2)");
+  });
+  // Nothing more to take in: the command says so and records nothing.
+  const again = await vscode.commands.executeCommand<any>("scholay.recordVersion");
+  assert.equal(again.adopted, null);
+});
+
+async function propose(before: string, after: string, title: string) {
+  const ch = await client.call<{ version: string }>("manuscript.chapter", { projectId, path: chapterRel });
+  const r = await client.call<{ id: string; status: string }>("manuscript.propose", {
+    projectId,
+    change: { title, reason: "A test proposal", evidence: [], edits: [{ path: chapterRel, version: ch.version, before, after }] },
+  });
+  assert.equal(r.status, "proposed");
+  await until("the proposal in the side bar", async () => {
+    await api.refresh();
+    return api.tree.waiting().some((w) => w.changeId === r.id);
+  });
+  return r.id;
+}
+
+test("a proposal is shown in the difference view and accepted through the engine", async () => {
+  const changeId = await propose("More writing", "More careful writing", "Say it carefully");
+  const sections = (await children()).map(labelOf);
+  assert.equal(sections[0], "To decide 1");
+  const files = await api.tree.getChildren((await api.tree.getChildren(await api.tree.getChildren().then((r) => r[0])))[0]);
+  assert.equal(files[0].command?.command, "scholay.showChange");
+  await vscode.commands.executeCommand("scholay.showChange", { changeId, path: chapterRel });
+  const tab = await until("a diff tab", () => {
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    return input instanceof vscode.TabInputTextDiff ? input : null;
+  });
+  assert.equal(tab.original.fsPath, chapterFile);
+  assert.equal(tab.modified.scheme, "scholay-proposal");
+  const proposed = await vscode.workspace.openTextDocument(tab.modified);
+  assert.match(proposed.getText(), /More careful writing, see/);
+  assert.doesNotMatch(fs.readFileSync(chapterFile, "utf8"), /careful/, "nothing written before it is accepted");
+  const r = await vscode.commands.executeCommand<any>("scholay.acceptChange", changeId);
+  assert.equal(r.status, "accepted");
+  assert.match(fs.readFileSync(chapterFile, "utf8"), /More careful writing, see/);
+  const top = (await history())[0];
+  assert.equal(top.changeId, changeId);
+  assert.equal(top.change.acceptedVia, "app");
+  await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+});
+
+test("a declined proposal writes nothing and leaves the list", async () => {
+  const changeId = await propose("A sentence that cites", "A sentence that wrongly cites", "Not this");
+  const text = fs.readFileSync(chapterFile, "utf8");
+  await vscode.commands.executeCommand("scholay.declineChange", changeId);
+  assert.equal(fs.readFileSync(chapterFile, "utf8"), text);
+  assert.ok(!(await history()).some((r) => r.changeId === changeId));
+  await until("the side bar without it", async () => {
+    await api.refresh();
+    return !api.tree.waiting().some((w) => w.changeId === changeId);
+  });
+});
+
+async function buildAndOpen(purpose: string, extension: string) {
+  const b = await vscode.commands.executeCommand<any>("scholay.build", purpose);
+  assert.ok(b, `the build ran: ${api.builds.lastError}`);
+  if (b.status !== "candidate") {
+    const log = await client.call<{ text: string }>("outputs.log", { projectId, buildId: b.id }).catch(() => ({ text: "" }));
+    throw new Error(`the build of ${purpose} ended ${b.status}: ${b.error ?? ""}\n${log.text.slice(-2000)}`);
+  }
+  const out = b.outputs.find((o: { path: string }) => o.path.endsWith(extension));
+  assert.ok(out, `an ${extension} output among ${b.outputs.map((o: { path: string }) => o.path).join(", ")}`);
+  // Opening asks the host to open the file the engine names. The test records the request instead of starting
+  // the system's application on the machine running the tests.
+  const real = api.opener.open;
+  api.opener.open = async () => undefined;
+  try {
+    assert.equal(await vscode.commands.executeCommand("scholay.openOutput", { buildId: b.id, path: out.path }), true);
+  } finally {
+    api.opener.open = real;
+  }
+  const asked = api.opener.asked.at(-1)!;
+  assert.equal(asked.fn, "open");
+  assert.ok(asked.path.endsWith(extension) && fs.statSync(asked.path).size > 0, asked.path);
+  assert.ok(!asked.path.startsWith(root), "outputs are kept in the engine's data folder, not the project");
+  await api.refresh();
+  const row = (await children("Builds")).find((i) => i.contextValue === "purpose" && (i as any).data.id === purpose);
+  assert.match(String(row?.description), /^Candidate/);
+}
+
+test("a build the engine refuses ends as failed, and says why", async () => {
+  const b = await vscode.commands.executeCommand<any>("scholay.build", "web-page");
+  assert.equal(b.status, "failed");
+  assert.match(b.error ?? "", /@nobody2019/);
+  await api.refresh();
+  const row = (await children("Builds")).find((i) => i.contextValue === "purpose" && (i as any).data.id === "web-page");
+  assert.match(String(row?.description), /^Failed/);
+});
+
+test("the missing key is fixed in the editor; the save is a version and the problem leaves the Problems panel", async () => {
+  const doc = await vscode.workspace.openTextDocument(chapterUri);
+  const editor = await vscode.window.showTextDocument(doc);
+  const at = doc.getText().indexOf("[@nobody2019]");
+  await editor.edit((e) => e.replace(new vscode.Range(doc.positionAt(at), doc.positionAt(at + "[@nobody2019]".length)), "[@doe2021, p. 7]"));
+  const recorded = new Promise((resolve) => {
+    const sub = api.writing.onDidRecord((r) => {
+      if (r.adopted) {
+        sub.dispose();
+        resolve(r);
+      }
+    });
+  });
+  assert.ok(await doc.save());
+  await Promise.race([recorded, new Promise((_, reject) => setTimeout(() => reject(new Error("no version was recorded")), 15_000))]);
+  await until("no missing key in the Problems panel", () => !vscode.languages.getDiagnostics(chapterUri).some((d) => d.code === "no-record"));
+  const latest = (await history()).find((r) => r.kind === "change" && r.version !== null);
+  assert.equal(latest.change.acceptedVia, "hand");
+  assert.match(fs.readFileSync(chapterFile, "utf8"), /\[@doe2021, p\. 7\]/);
+  const check = await client.call<{ missing: unknown[] }>("citations.check", { projectId });
+  assert.equal(check.missing.length, 0);
+});
+
+test("a web page is built with progress, and the page it made is opened through the engine", async () => {
+  await buildAndOpen("web-page", ".html");
+});
+
+test("a PDF is built with progress, and the PDF it made is opened through the engine", async () => {
+  await buildAndOpen("review-copy", ".pdf");
+});
+
+test("the Word copy is built, and the document it made is opened through the engine", async () => {
+  await buildAndOpen("editable-copy", ".docx");
+});
+
+export async function run() {
+  const failed: string[] = [];
+  for (const t of tests) {
+    const started = Date.now();
+    try {
+      await t.fn();
+      console.log(`  ✔ ${t.name} (${Date.now() - started} ms)`);
+    } catch (e: any) {
+      failed.push(t.name);
+      console.log(`  ✖ ${t.name}\n    ${String(e?.stack ?? e).split("\n").join("\n    ")}`);
+    }
+  }
+  client?.close();
+  console.log(`${tests.length - failed.length} passed, ${failed.length} failed`);
+  if (failed.length) throw new Error(`${failed.length} integration tests failed: ${failed.join("; ")}`);
+}

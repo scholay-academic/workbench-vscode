@@ -1,0 +1,22 @@
+{
+  "displayName": "Scholay 学术工作台",
+  "description": "在 VS Code 中撰写 Scholay 学术工作台的项目：通过 Scholay 引擎查看部分、版本、引用和构建。",
+  "config.dataFolder": "Scholay 的数据文件夹：启动此文件夹的引擎，若已在运行则连接到它。留空：使用引擎的默认位置（`SCHOLAY_DATA_DIR`，否则为系统的应用数据文件夹）。",
+  "config.enginePath": "引擎的脚本（`engine.mjs`）。留空：使用项目 vault 自带的引擎（`.obsidian/plugins/scholay-workbench/engine.mjs`）。",
+  "config.nodePath": "启动引擎所用的 Node（23.3 或更高）。留空：先查常见位置，再用路径中的 `node`。",
+  "config.recordOnSave": "保存章节后立即将其记录为一个版本（一个固定点）。关闭：仅在运行“现在记录一个版本”时记录。",
+  "container.title": "Scholay",
+  "view.project": "项目",
+  "view.project.welcome": "这个文件夹不是 Scholay 项目，或者无法连接到引擎。\n[刷新](command:scholay.refresh)",
+  "command.refresh": "刷新",
+  "command.build": "构建…",
+  "command.openOutput": "打开输出",
+  "command.revealOutput": "在文件管理器中显示输出",
+  "command.showChange": "显示改动",
+  "command.checkCitations": "显示引用问题",
+  "command.recordVersion": "现在记录一个版本",
+  "command.acceptChange": "接受并记成版本",
+  "command.declineChange": "拒绝",
+  "command.keepHeld": "保留为一个版本",
+  "command.undoHeld": "撤销"
+}

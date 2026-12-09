@@ -1,0 +1,115 @@
+/**
+ * A person's own writing, saved in VS Code's editor, taken in by the engine. VS Code writes the file, as any editor
+ * does; the extension then asks the engine for a fixed point (`manuscript.record`). The engine's gate decides what
+ * the save was: a chapter written by hand becomes a version; a change made while a job runs, or to a protected
+ * file, is held until the person keeps it (`gate.keep`) or undoes it (`gate.undo`). The extension writes no record.
+ */
+import * as vscode from "vscode";
+import type { EngineLink } from "./engine-link";
+import type { CurrentProject } from "./project";
+import type { HeldRow } from "./tree";
+import { t, tError } from "./i18n";
+
+export type RecordResult = { adopted: { id: string } | null; held: HeldRow[]; waiting: HeldRow[] };
+
+export class Writing implements vscode.Disposable {
+  private timer: NodeJS.Timeout | null = null;
+  private running: Promise<RecordResult | null> | null = null;
+  private again = false;
+  private subs: vscode.Disposable[] = [];
+  /** The last fixed point's answer: read by the tests. */
+  last: RecordResult | null = null;
+  private recorded = new vscode.EventEmitter<RecordResult>();
+  readonly onDidRecord = this.recorded.event;
+
+  constructor(
+    private readonly link: EngineLink,
+    private readonly project: CurrentProject,
+  ) {
+    this.subs.push(vscode.workspace.onDidSaveTextDocument((doc) => this.saved(doc)));
+  }
+
+  private saved(doc: vscode.TextDocument) {
+    if (doc.uri.scheme !== "file") return;
+    if (!vscode.workspace.getConfiguration("scholay").get<boolean>("recordOnSave", true)) return;
+    const rel = this.project.relative(doc.uri.fsPath);
+    // Scholay's own folders are the engine's; a save there is not writing.
+    if (!rel || rel.startsWith(".scholay/") || rel.startsWith(".obsidian/") || rel.startsWith(".vscode/")) return;
+    // Several files saved at once (Save All) make one fixed point.
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.record(false);
+    }, 300);
+  }
+
+  /** A fixed point now. `tell`: say so even when nothing changed (the command), not only when something did (a save). */
+  async record(tell: boolean): Promise<RecordResult | null> {
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = this.recordOnce(tell).finally(() => {
+      this.running = null;
+      if (this.again) {
+        this.again = false;
+        void this.record(false);
+      }
+    });
+    return this.running;
+  }
+
+  private async recordOnce(tell: boolean) {
+    const projectId = await this.project.id().catch(() => null);
+    if (!projectId) {
+      if (tell) void vscode.window.showWarningMessage(t("This folder is not a Scholay project the engine knows."));
+      return null;
+    }
+    let r: RecordResult;
+    try {
+      r = await this.link.call<RecordResult>("manuscript.record", { projectId });
+    } catch (e) {
+      void vscode.window.showErrorMessage(tError(e));
+      return null;
+    }
+    this.last = r;
+    this.recorded.fire(r);
+    if (r.adopted) vscode.window.setStatusBarMessage(`$(history) ${t("Your writing is recorded as a version")}`, 5000);
+    else if (!r.held.length && tell) void vscode.window.showInformationMessage(t("Nothing has changed since the last version"));
+    for (const h of r.held) void this.askHeld(projectId, h);
+    return r;
+  }
+
+  /** A held change: the person keeps it as a version or puts the file back; nothing happens until they choose. */
+  async askHeld(projectId: string, h: HeldRow) {
+    const keep = h.protected ? t("Accept the change") : t("Keep as a version");
+    const undo = t("Undo");
+    const message = h.protected ? t("A protected file was changed outside Scholay: {path}", { path: h.path }) : t("Changed outside Scholay while a job ran: {path}", { path: h.path });
+    const choice = await vscode.window.showWarningMessage(message, ...(h.protected ? [keep] : [keep, undo]));
+    if (choice === keep) await this.keep(projectId, h.id);
+    else if (choice === undo) await this.undo(projectId, h.id);
+  }
+
+  async keep(projectId: string, heldId: string) {
+    try {
+      await this.link.call("gate.keep", { projectId, heldId });
+    } catch (e) {
+      void vscode.window.showErrorMessage(tError(e));
+    }
+  }
+
+  async undo(projectId: string, heldId: string) {
+    try {
+      const r = await this.link.call<{ path: string; savedAs: string }>("gate.undo", { projectId, heldId });
+      void vscode.window.showInformationMessage(t("The file is put back as it was recorded; the other text is kept at {path}", { path: r.savedAs }));
+    } catch (e) {
+      void vscode.window.showErrorMessage(tError(e));
+    }
+  }
+
+  dispose() {
+    if (this.timer) clearTimeout(this.timer);
+    for (const s of this.subs) s.dispose();
+    this.recorded.dispose();
+  }
+}
