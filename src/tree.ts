@@ -204,7 +204,7 @@ export class ProjectTree implements vscode.TreeDataProvider<Item> {
         tooltip: c.path,
         iconPath: new vscode.ThemeIcon(c.missing ? "warning" : "file-text"),
         resourceUri: file ? vscode.Uri.file(file) : undefined,
-        command: file && !c.missing ? { command: "vscode.open", title: t("Open"), arguments: [vscode.Uri.file(file)] } : undefined,
+        command: file && !c.missing ? { command: "scholay.openFile", title: t("Open"), arguments: [file] } : undefined,
         contextValue: "part",
       });
     });

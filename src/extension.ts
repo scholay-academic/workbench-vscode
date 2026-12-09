@@ -16,6 +16,7 @@ import { Citations } from "./citations";
 import { Builds } from "./builds";
 import { PanelView, type PanelPage } from "./panel";
 import { setLanguage, t, tError } from "./i18n";
+import { checkedPath } from "./open-check";
 
 export type Api = {
   link: EngineLink;
@@ -126,6 +127,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
   command("scholay.build", (arg?: unknown) => builds.build(arg));
   command("scholay.openOutput", (arg) => builds.open(arg));
   command("scholay.revealOutput", (arg) => builds.reveal(arg));
+  // A chapter the engine lists, opened in VS Code's editor: the path is checked as any other path from the engine is,
+  // and only the path the check answers is opened.
+  command("scholay.openFile", async (file: unknown) => {
+    if (typeof file !== "string" || !path.isAbsolute(file)) return false;
+    try {
+      await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(await checkedPath(file)));
+      return true;
+    } catch (e) {
+      void vscode.window.showErrorMessage(tError(e));
+      return false;
+    }
+  });
   command("scholay.showChange", (arg: { changeId: string; path: string } | { data?: { changeId: string; path: string } }) =>
     proposals.show("changeId" in arg ? arg : arg.data!),
   );

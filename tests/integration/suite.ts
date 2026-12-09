@@ -542,6 +542,143 @@ test("an output that would run a program is refused by the engine: no host reque
   assert.equal(api.panel.trace.filter((x) => x.startsWith("host ")).length, traced);
 });
 
+/**
+ * A build record planted in the project, as an assistant could write one, with its files in the build's candidates
+ * folder; each file is made by its function, given the path of a real PDF the tests built. `remove` takes the record
+ * away again.
+ */
+async function plantedBuild(suffix: string, files: Record<string, (file: string, pdf: string) => void>) {
+  const pdfBuild = (await client.call<{ builds: any[] }>("outputs.builds", { projectId, limit: 20 })).builds.find(
+    (b) => b.status === "candidate" && b.outputRoot === "data" && b.outputs.some((o: { path: string }) => o.path.endsWith(".pdf")),
+  );
+  assert.ok(pdfBuild, "a build kept in the engine's data folder, from the tests before");
+  const pdfOut = pdfBuild.outputs.find((o: { path: string }) => o.path.endsWith(".pdf")).path as string;
+  const pdf = path.join(data, "candidates", projectId, pdfBuild.id, pdfOut);
+  assert.ok(fs.existsSync(pdf), pdf);
+  const id = `${pdfBuild.id}-${suffix}`;
+  const dir = path.join(data, "candidates", projectId, id);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, make] of Object.entries(files)) make(path.join(dir, name), pdf);
+  const recordFile = path.join(root, ".scholay", "builds", `${id}.json`);
+  const outputs = Object.keys(files).map((n) => ({ ...pdfBuild.outputs[0], path: n, format: undefined }));
+  fs.writeFileSync(recordFile, JSON.stringify({ ...pdfBuild, id, createdAt: 2, purpose: undefined, purposeName: undefined, outputs }));
+  return { id, dir: fs.realpathSync(dir), remove: () => fs.rmSync(recordFile, { force: true }) };
+}
+
+test("a file swapped after the engine's check is refused by the extension's own check; a plain document opens at the path the check answers", async () => {
+  // Outputs the engine finds fine when it checks them: a plain file with no type and no execute bit, and PDFs. A
+  // page's stand-in receives the engine's `open` (the path the engine checked and resolved), changes what is at that
+  // path as a program running as the person could in the moment between, and hands the request to the extension's
+  // bridge, as the panel's script does:
+  // - notes: its execute bit is set (a refused program);
+  // - figure.pdf: replaced by a link to a .command (a swapped link);
+  // - plain.pdf: replaced by a link to another PDF (a plain document, opened at the path the check answers).
+  const planted = await plantedBuild("swapped", {
+    "run.command": (f) => fs.writeFileSync(f, "#!/bin/sh\nexit 0\n", { mode: 0o755 }),
+    notes: (f) => fs.writeFileSync(f, "plain notes\n", { mode: 0o644 }),
+    "figure.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
+    "plain.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
+    "other.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
+  });
+  const swaps: Record<string, (file: string) => void> = {
+    notes: (f) => fs.chmodSync(f, 0o755),
+    "figure.pdf": (f) => {
+      fs.rmSync(f);
+      fs.symlinkSync("run.command", f);
+    },
+    "plain.pdf": (f) => {
+      fs.rmSync(f);
+      fs.symlinkSync("other.pdf", f);
+    },
+  };
+  const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
+  const host = (api.panel as any).host.bind(api.panel);
+  let page: { connection: string; key: string } = { connection: "", key: "" };
+  const sent: string[] = [];
+  const bridge: Record<string, string> = {};
+  let current = "";
+  const stand = await EngineClient.connect(
+    lock.port,
+    lock.token,
+    {
+      open: async (params: { path: string }, request: { id: string | number }) => {
+        sent.push(params.path);
+        swaps[current](params.path);
+        try {
+          await host("open", {}, { id: request.id, name: "open", ...page });
+          bridge[current] = "opened";
+          return true;
+        } catch (e) {
+          bridge[current] = (e as Error).message;
+          throw e;
+        }
+      },
+    },
+    "a page's stand-in",
+  );
+  page = { connection: stand.connection, key: stand.key };
+  const realOpen = api.opener.open;
+  const opened: string[] = [];
+  api.opener.open = async (f: string) => void opened.push(f);
+  const answers: Record<string, string> = {};
+  const refusedBefore = api.opener.refused.length;
+  try {
+    for (const n of ["notes", "figure.pdf", "plain.pdf"]) {
+      current = n;
+      answers[n] = await stand.client.call("outputs.open", { projectId, buildId: planted.id, path: n }).then(
+        () => "opened",
+        (e: Error) => `refused: ${e.message}`,
+      );
+    }
+  } finally {
+    api.opener.open = realOpen;
+    stand.client.close();
+    planted.remove();
+  }
+  console.log(`    ${Object.entries(bridge).map(([n, m]) => `${n}: ${m}`).join("\n    ")}`);
+  // The engine checked each path and sent it: the files were fine then.
+  assert.deepEqual(sent, ["notes", "figure.pdf", "plain.pdf"].map((n) => path.join(planted.dir, n)));
+  assert.match(bridge.notes, /^VS Code did not open or show notes: checked just before opening, it is marked as a program that can run/);
+  assert.match(bridge["figure.pdf"], /^VS Code did not open or show figure\.pdf: checked just before opening, it is a file of type \.command/);
+  assert.match(answers.notes, /^refused: /);
+  assert.match(answers["figure.pdf"], /^refused: /);
+  assert.equal(bridge["plain.pdf"], "opened");
+  assert.equal(answers["plain.pdf"], "opened");
+  // Only the plain document reached the system's opener, at the path the check answered (the link followed).
+  assert.deepEqual(opened, [path.join(planted.dir, "other.pdf")]);
+  assert.deepEqual(
+    api.opener.refused.slice(refusedBefore).map((r) => [r.fn, path.basename(r.path)]),
+    [["open", "notes"], ["open", "figure.pdf"]],
+  );
+});
+
+test("from the extension's own connection: an output is shown at the path the check answers, and a program the engine names is not opened in the editor", async () => {
+  const planted = await plantedBuild("own", {
+    "paper.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
+    "latest.pdf": (f) => fs.symlinkSync("paper.pdf", f),
+    "run.command": (f) => fs.writeFileSync(f, "#!/bin/sh\nexit 0\n", { mode: 0o755 }),
+  });
+  const realReveal = api.opener.reveal;
+  const shown: string[] = [];
+  api.opener.reveal = async (f: string) => void shown.push(f);
+  try {
+    assert.equal(await vscode.commands.executeCommand("scholay.revealOutput", { buildId: planted.id, path: "latest.pdf" }), true);
+  } finally {
+    api.opener.reveal = realReveal;
+    planted.remove();
+  }
+  assert.deepEqual(shown, [path.join(planted.dir, "paper.pdf")]);
+  assert.deepEqual(api.opener.asked.at(-1), { fn: "reveal", path: path.join(planted.dir, "paper.pdf") });
+  // A chapter's row opens the chapter in the editor through the same check: a path that is a program is not opened.
+  // (The panel's tab stays open: the tests after this one use it.)
+  assert.equal(await vscode.commands.executeCommand("scholay.openFile", path.join(planted.dir, "run.command")), false);
+  assert.ok(!vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => (t.input as any)?.uri?.fsPath?.endsWith("run.command"))), "no editor shows the program");
+  assert.equal(await vscode.commands.executeCommand("scholay.openFile", chapterFile), true);
+  await until("the chapter in the editor", () => vscode.window.activeTextEditor?.document.uri.fsPath === fs.realpathSync(chapterFile));
+  const chapterTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => (t.input as any)?.uri?.fsPath === fs.realpathSync(chapterFile));
+  await vscode.window.tabGroups.close(chapterTabs);
+});
+
 test("a forged host request is refused before any dialog or opening: a made-up id, a wrong key, another name, no key", async () => {
   const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
   const host = (api.panel as any).host.bind(api.panel);

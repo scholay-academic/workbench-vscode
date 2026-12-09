@@ -15,7 +15,9 @@
  * waits on the panel's connection (`host.pending`, over the extension's own door-1 connection, with the connection
  * and the key the page passes), and carries out the engine's params, never the page's. `openVault` is refused.
  *
- * The panel's page holds no rule and neither does this: every decision is the engine's.
+ * The panel's page holds no rule and neither does this: every decision is the engine's. A path to open or show is
+ * checked once more with the protocol's rule immediately before it is opened (`./open-check.ts`), and only the path
+ * that check answers is opened.
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -24,7 +26,7 @@ import * as vscode from "vscode";
 import type { HostHandlers } from "@scholay-workbench/protocol";
 import type { EngineLink } from "./engine-link";
 import type { CurrentProject } from "./project";
-import { hostFunctions, opener } from "./host";
+import { hostFunctions, openChecked } from "./host";
 import { locale, t, tError } from "./i18n";
 import { panelHtml, panelRoute, webviewOrigin, type PanelPage } from "./panel-page";
 
@@ -286,13 +288,12 @@ export class PanelView implements vscode.Disposable {
       }
       case "open":
       case "reveal": {
-        // The path the engine sent: what its open guard resolved (links followed) and found not to be a program
-        // (the engine's core/program-files.ts). Opened as it is, never one the page names. A file changed there
-        // after the engine's check is not checked again here: the shell holds no rule.
+        // The path the engine sent: what its open guard resolved (links followed) and found not to be a program.
+        // Never one the page names. It is checked again with the protocol's rule as the very last step, so a file
+        // swapped in after the engine's check is refused, and only the path that check answers is opened.
         const file = params.path;
         if (typeof file !== "string" || !path.isAbsolute(file)) throw new Error(t("The panel did not name a file"));
-        opener.asked.push({ fn: name, path: file });
-        await (name === "open" ? opener.open(file) : opener.reveal(file));
+        await openChecked(name, file);
         return true;
       }
       default:
