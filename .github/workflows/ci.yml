@@ -60,6 +60,8 @@ jobs:
           echo /Library/TeX/texbin >> "$GITHUB_PATH"
           sudo /Library/TeX/texbin/tlmgr update --self
           sudo /Library/TeX/texbin/tlmgr install latexmk
+          # What the paper template loads, beyond BasicTeX (as the main repository's CI installs it).
+          sudo /Library/TeX/texbin/tlmgr install xcolor geometry setspace footnotehyper bookmark xurl booktabs etoolbox unicode-math fontspec lm lm-math parskip upquote microtype xecjk caption float
       - if: runner.os == 'Windows'
         run: choco install pandoc poppler -y --no-progress
       # TeX Live from CTAN's own installer, into C:\texlive, with scheme-basic, XeLaTeX, latexmk and TeX Live's Perl.
@@ -83,6 +85,8 @@ jobs:
           & "$dir\install-tl-windows.bat" -no-gui -no-interaction -profile "$t\tl.profile"
           if (-not (Test-Path C:\texlive\bin\windows\tlmgr.bat)) { throw "TeX Live was not installed" }
           & C:\texlive\bin\windows\tlmgr.bat install xetex latexmk tlperl.windows
+          # What the paper template loads, beyond scheme-basic (as the main repository's CI installs it).
+          & C:\texlive\bin\windows\tlmgr.bat install xcolor geometry setspace footnotehyper bookmark xurl booktabs etoolbox unicode-math fontspec lm lm-math parskip upquote microtype xecjk caption float
           "C:\texlive\bin\windows" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: The engine, built from source
         working-directory: workbench
