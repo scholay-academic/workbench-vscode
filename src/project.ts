@@ -17,9 +17,11 @@ export function candidateRoots(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath).filter((p) => fs.existsSync(path.join(p, projectMarker)));
 }
 
+// The system's own resolution: on Windows it also gives the drive letter and every name the case they have on the
+// disk, where VS Code's fsPath gives the drive letter in lower case and the engine keeps the folder as it was given.
 const real = (p: string) => {
   try {
-    return fs.realpathSync(p);
+    return fs.realpathSync.native(p);
   } catch {
     return p;
   }

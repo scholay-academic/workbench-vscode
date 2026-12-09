@@ -40,9 +40,9 @@ if (!kit || !fs.existsSync(kit)) {
 // path may not be longer than 103 bytes on macOS.
 const tmp = process.env.SCHOLAY_TEST_TMP ? path.resolve(process.env.SCHOLAY_TEST_TMP) : os.tmpdir();
 fs.mkdirSync(tmp, { recursive: true });
-const run = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "svt-")));
-const data = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "scholay-vscode-data-")));
-const projects = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "scholay-vscode-projects-")));
+const run = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, "svt-")));
+const data = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, "scholay-vscode-data-")));
+const projects = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, "scholay-vscode-projects-")));
 // Inherited by VS Code, its extension host, and so by the engine the extension starts.
 process.env.SCHOLAY_PROJECTS_ROOT = path.join(data, "Projects");
 process.env.SCHOLAY_LIBRARY_ROOT = path.join(data, "Library");
@@ -53,6 +53,17 @@ const userData = path.join(run, "u");
 const extensions = path.join(run, "x");
 fs.mkdirSync(path.join(userData, "User"), { recursive: true });
 fs.mkdirSync(extensions, { recursive: true });
+
+// Windows keeps a file a process had open for a moment after the process ends.
+const retry = { maxRetries: 10, retryDelay: 300 };
+/** Remove a temporary folder; one still held by a process that is ending is named, not a failure of the tests. */
+const remove = (p) => {
+  try {
+    fs.rmSync(p, { recursive: true, force: true, ...retry });
+  } catch (e) {
+    console.error(`could not remove ${p}: ${e?.message ?? e}`);
+  }
+};
 
 const readLock = (dir = data) => {
   try {
@@ -95,8 +106,8 @@ function plantedFolder() {
  */
 async function untrustedRun() {
   const { folder, marker } = plantedFolder();
-  const data2 = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "scholay-vscode-data2-")));
-  const run2 = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "svu-")));
+  const data2 = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, "scholay-vscode-data2-")));
+  const run2 = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, "svu-")));
   const userData2 = path.join(run2, "u");
   const extensions2 = path.join(run2, "x");
   const probe = path.join(run2, "probe");
@@ -114,7 +125,10 @@ async function untrustedRun() {
     if (packed.status !== 0) throw new Error("vsce package failed");
     const executable = await downloadAndUnzipVSCode({ version: process.env.SCHOLAY_VSCODE_VERSION ?? "stable", cachePath });
     const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(executable);
-    const installed = spawnSync(cli, [...cliArgs, `--user-data-dir=${userData2}`, `--extensions-dir=${extensions2}`, "--install-extension", vsix], { stdio: "inherit" });
+    // On Windows the command line is a .cmd, which Node starts only through the shell; its arguments are quoted there.
+    const win = process.platform === "win32";
+    const quote = (a) => (win ? `"${a}"` : a);
+    const installed = spawnSync(win ? quote(cli) : cli, [...cliArgs, `--user-data-dir=${userData2}`, `--extensions-dir=${extensions2}`, "--install-extension", vsix].map(quote), { stdio: "inherit", shell: win });
     if (installed.status !== 0) throw new Error("installing the packaged extension into the test instance failed");
     // runTests always passes --disable-workspace-trust; this run must not, so it starts the test instance itself
     // with the same arguments otherwise.
@@ -137,8 +151,8 @@ async function untrustedRun() {
   } finally {
     const pid = await stopEngine(data2);
     if (pid) console.error(`an engine was started for the untrusted run's data folder (pid ${pid}); stopped it`);
-    fs.rmSync(data2, { recursive: true, force: true });
-    if (!process.env.SCHOLAY_KEEP_PROFILE) fs.rmSync(run2, { recursive: true, force: true });
+    remove(data2);
+    if (!process.env.SCHOLAY_KEEP_PROFILE) remove(run2);
   }
 }
 
@@ -258,7 +272,7 @@ async function drivePanel(debugPort, stop) {
 
 /** Start the engine, make the project through its operations, and stop the engine again. */
 async function makeProject() {
-  const child = spawn(node, ["--experimental-sqlite", "--no-warnings", kit, data], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(node, ["--experimental-sqlite", "--no-warnings", kit, data], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
   await new Promise((resolve, reject) => {
     let out = "";
     child.stdout.on("data", (d) => {
@@ -349,8 +363,8 @@ try {
   const pid = await stopEngine();
   if (pid) console.log(`stopped the engine the extension started (pid ${pid})`);
   if (readLock()) console.error("an engine still runs for the test data folder");
-  fs.rmSync(data, { recursive: true, force: true });
-  fs.rmSync(projects, { recursive: true, force: true });
-  if (!process.env.SCHOLAY_KEEP_PROFILE) fs.rmSync(run, { recursive: true, force: true });
+  remove(data);
+  remove(projects);
+  if (!process.env.SCHOLAY_KEEP_PROFILE) remove(run);
 }
 process.exit(code);

@@ -36,16 +36,22 @@ export type LinkSettings = {
  */
 export function defaultDataFolder(env: NodeJS.ProcessEnv = process.env, system: string = process.platform, home = os.homedir()) {
   if (env.SCHOLAY_DATA_DIR) return env.SCHOLAY_DATA_DIR;
-  if (system === "darwin") return path.join(home, "Library", "Application Support", "Scholay Workbench");
-  if (system === "win32") return path.join(env.APPDATA || path.join(home, "AppData", "Roaming"), "Scholay Workbench");
-  return path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "scholay-workbench");
+  // Each system's answer with that system's path rules, and an environment folder only when it is absolute there.
+  const P = system === "win32" ? path.win32 : path.posix;
+  const folder = (v: string | undefined) => (v && (system === "win32" ? /^[A-Za-z]:[\\/]|^\\\\/.test(v) : v.startsWith("/")) ? v : null);
+  if (system === "darwin") return P.join(home, "Library", "Application Support", "Scholay Workbench");
+  if (system === "win32") return P.join(folder(env.APPDATA) ?? P.join(home, "AppData", "Roaming"), "Scholay Workbench");
+  return P.join(folder(env.XDG_DATA_HOME) ?? P.join(home, ".local", "share"), "scholay-workbench");
 }
 
 export const dataFolderOf = (s: Pick<LinkSettings, "dataFolder">) => (s.dataFolder.trim() ? path.resolve(s.dataFolder.trim()) : defaultDataFolder());
 
 const nodeCandidates = () =>
   process.platform === "win32"
-    ? [path.join(process.env.ProgramFiles || "C:\\Program Files", "nodejs", "node.exe")]
+    ? [
+        path.join(process.env.ProgramFiles || "C:\\Program Files", "nodejs", "node.exe"),
+        ...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, "Programs", "nodejs", "node.exe")] : []),
+      ]
     : process.platform === "darwin"
       ? ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"]
       : ["/usr/local/bin/node", "/usr/bin/node", path.join(os.homedir(), ".local", "node", "bin", "node")];
@@ -140,6 +146,8 @@ export class EngineLink {
     try {
       child = spawn(findNode(this.settings().nodePath), ["--experimental-sqlite", "--no-warnings=ExperimentalWarning", engine, dataDir], {
         detached: true,
+        // On Windows a detached process gets a console window of its own: the engine runs with none shown.
+        windowsHide: true,
         stdio: ["ignore", log, log],
       });
     } finally {

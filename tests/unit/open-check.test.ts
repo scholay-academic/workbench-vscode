@@ -7,7 +7,15 @@ import { setLanguage } from "../../src/i18n";
 import { execFileSync } from "node:child_process";
 import { checkedPath, OpenRefused, refusalMessage, type Refused } from "../../src/open-check";
 
-const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "scholay-open-check-")));
+const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "scholay-open-check-")));
+
+// The script each system runs when it is opened, by the protocol's rule: `.command` on macOS, `.cmd` on Windows, `.sh`
+// on Linux. Windows has no execute bit, so a plain file marked to run is a program on macOS and Linux only.
+const win = process.platform === "win32";
+const ext = win ? "cmd" : process.platform === "darwin" ? "command" : "sh";
+const script = `run.${ext}`;
+const body = win ? "@echo off\r\nexit 0\r\n" : "#!/bin/sh\nexit 0\n";
+const re = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const refusal = async (file: string) => {
@@ -27,21 +35,26 @@ test("a plain document is answered with the path it resolves to, links followed"
 });
 
 test("a program, a link to one, a file marked to run and nothing at all are refused, in the interface's language", async () => {
-  fs.writeFileSync(path.join(dir, "run.command"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  fs.symlinkSync("run.command", path.join(dir, "figure.pdf"));
+  fs.writeFileSync(path.join(dir, script), body, { mode: 0o755 });
+  fs.symlinkSync(script, path.join(dir, "figure.pdf"));
   fs.writeFileSync(path.join(dir, "plot"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   try {
     setLanguage("en");
     const link = await refusal(path.join(dir, "figure.pdf"));
     assert.equal(link.check.missing, false);
-    assert.deepEqual(!link.check.missing && link.check.reason, { kind: "type", name: "figure.pdf", extension: "command" });
-    assert.match(link.message, /^VS Code did not open or show figure\.pdf: .* \.command, which runs a program/);
+    assert.deepEqual(!link.check.missing && link.check.reason, { kind: "type", name: "figure.pdf", extension: ext });
+    assert.match(link.message, new RegExp(`^VS Code did not open or show figure\\.pdf: .* \\.${ext}, which runs a program`));
     setLanguage("zh-cn");
-    assert.match((await refusal(path.join(dir, "run.command"))).message, /^VS Code 没有打开或显示 run\.command：.*\.command 类型的文件/);
+    assert.match((await refusal(path.join(dir, script))).message, new RegExp(`^VS Code 没有打开或显示 ${re(script)}：.*\\.${ext} 类型的文件`));
     setLanguage("ja");
-    const marked = await refusal(path.join(dir, "plot"));
-    assert.equal(!marked.check.missing && marked.check.reason.kind, "executable");
-    assert.match(marked.message, /^VS Code は plot を開くことも表示することもしませんでした/);
+    if (win) {
+      // Windows has no execute bit: a file with no program's extension is a plain file there, and is opened.
+      assert.equal(await checkedPath(path.join(dir, "plot")), path.join(dir, "plot"));
+    } else {
+      const marked = await refusal(path.join(dir, "plot"));
+      assert.equal(!marked.check.missing && marked.check.reason.kind, "executable");
+      assert.match(marked.message, /^VS Code は plot を開くことも表示することもしませんでした/);
+    }
     const missing = await refusal(path.join(dir, "gone.pdf"));
     assert.equal(missing.check.missing, true);
     assert.match(missing.message, /開く直前の確認で、そこには何もありませんでした/);

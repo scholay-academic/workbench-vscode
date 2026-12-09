@@ -19,6 +19,21 @@ const chapterRel = process.env.SCHOLAY_TEST_CHAPTER!;
 const root = process.env.SCHOLAY_TEST_ROOT!;
 const chapterFile = path.join(root, chapterRel);
 const chapterUri = vscode.Uri.file(chapterFile);
+/** A path as VS Code gives it back in a Uri's fsPath (on Windows with the drive letter in lower case). */
+const fsPathOf = (file: string) => vscode.Uri.file(file).fsPath;
+
+/**
+ * The program files each system runs when they are opened, by the protocol's rule (`programTypes`): a script is a
+ * `.command` on macOS, a `.cmd` on Windows and a `.sh` on Linux; Python's `.py` runs on macOS (Python Launcher) and
+ * Windows, not on Linux; an execute bit makes a plain file a program on macOS and Linux, and Windows has none. Each
+ * test plants the programs of the system it runs on and expects that system's refusals.
+ */
+const win = process.platform === "win32";
+const scriptExt = win ? "cmd" : process.platform === "darwin" ? "command" : "sh";
+const script = `run.${scriptExt}`;
+const scriptBody = win ? "@echo off\r\nexit 0\r\n" : "#!/bin/sh\nexit 0\n";
+const executableBits = !win;
+const pythonRuns = process.platform !== "linux";
 
 // VS Code's display language, and so Scholay's (English in the test instance, which has no language pack).
 const language = vscode.env.language.toLowerCase();
@@ -101,7 +116,7 @@ test("the side bar shows parts, versions, the citation check's counts and purpos
   assert.deepEqual((await children()).map(labelOf), ["Parts", "Versions", "Citations", "Builds"]);
   const parts = await children("Parts");
   assert.equal(labelOf(parts[0]), "Introduction");
-  assert.equal(parts[0].resourceUri?.fsPath, chapterFile);
+  assert.equal(parts[0].resourceUri?.fsPath, fsPathOf(chapterFile));
   const versions = await children("Versions");
   assert.match(labelOf(versions[0]), /^Version 1 of /);
   assert.equal(versions[0].description, "by hand");
@@ -214,7 +229,7 @@ test("a proposal is shown in the difference view and accepted through the engine
     const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
     return input instanceof vscode.TabInputTextDiff ? input : null;
   });
-  assert.equal(tab.original.fsPath, chapterFile);
+  assert.equal(tab.original.fsPath, fsPathOf(chapterFile));
   assert.equal(tab.modified.scheme, "scholay-proposal");
   const proposed = await vscode.workspace.openTextDocument(tab.modified);
   assert.match(proposed.getText(), /More careful writing, see/);
@@ -425,7 +440,7 @@ test("a host request from the panel's connection is answered with VS Code's own 
   const asked = api.opener.asked.at(-1);
   assert.equal(asked?.fn, "open", api.panel.trace.join(" | "));
   assert.equal(path.basename(asked!.path), name);
-  assert.ok(asked!.path.startsWith(fs.realpathSync(path.join(data, "Library"))), `${asked!.path} is in the test's library folder`);
+  assert.ok(asked!.path.startsWith(fs.realpathSync.native(path.join(data, "Library"))), `${asked!.path} is in the test's library folder`);
   assert.ok(api.panel.trace.includes("host open"));
 });
 
@@ -501,8 +516,9 @@ test("a host request the engine sent and waits on is carried out once, with the 
 
 test("an output that would run a program is refused by the engine: no host request waits, nothing reaches VS Code's opener", async () => {
   // What an assistant can write: a build record of the project naming outputs, and the files themselves. Here, in the
-  // build's candidates folder: a .command and a Python script, a plain file with the execute bit, and a link named
-  // .pdf that leads to the .command. Each is opened from a page's stand-in through outputs.open.
+  // build's candidates folder: a script and (where the system runs one) a Python script, a plain file with the execute
+  // bit (where the system has one), and a link named .pdf that leads to the script. Each is opened from a page's
+  // stand-in through outputs.open.
   const pdfBuild = (await client.call<{ builds: any[] }>("outputs.builds", { projectId, limit: 20 })).builds.find(
     (b) => b.status === "candidate" && b.outputRoot === "data" && b.outputs.some((o: { path: string }) => o.path.endsWith(".pdf")),
   );
@@ -511,11 +527,13 @@ test("an output that would run a program is refused by the engine: no host reque
   const id = `${pdfBuild.id}-planted`;
   const dir = path.join(data, "candidates", projectId, id);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "run.command"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, script), scriptBody, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, "analysis.py"), "print('a script')\n");
   fs.writeFileSync(path.join(dir, "plot"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  fs.symlinkSync("run.command", path.join(dir, "figure.pdf"));
-  const names = ["run.command", "analysis.py", "plot", "figure.pdf"];
+  fs.symlinkSync(script, path.join(dir, "figure.pdf"));
+  const names = [script, ...(pythonRuns ? ["analysis.py"] : []), ...(executableBits ? ["plot"] : []), "figure.pdf"];
+  if (!pythonRuns) console.log("    analysis.py left out: a .py file is not a program Linux runs when it is opened");
+  if (!executableBits) console.log("    plot left out: Windows has no execute bit, so a plain file is no program there");
   const template = pdfBuild.outputs[0];
   const record = { ...pdfBuild, id, createdAt: 1, purpose: undefined, purposeName: undefined, outputs: names.map((n) => ({ ...template, path: n, format: undefined })) };
   fs.writeFileSync(path.join(recordDir, `${id}.json`), JSON.stringify(record));
@@ -585,7 +603,7 @@ async function plantedBuild(suffix: string, files: Record<string, (file: string,
   const recordFile = path.join(root, ".scholay", "builds", `${id}.json`);
   const outputs = Object.keys(files).map((n) => ({ ...pdfBuild.outputs[0], path: n, format: undefined }));
   fs.writeFileSync(recordFile, JSON.stringify({ ...pdfBuild, id, createdAt: 2, purpose: undefined, purposeName: undefined, outputs }));
-  return { id, dir: fs.realpathSync(dir), remove: () => fs.rmSync(recordFile, { force: true }) };
+  return { id, dir: fs.realpathSync.native(dir), remove: () => fs.rmSync(recordFile, { force: true }) };
 }
 
 const mac = process.platform === "darwin";
@@ -596,10 +614,10 @@ test("a file swapped after the engine's check is refused by the extension's own 
   // path as a program running as the person could in the moment between, and hands the request to the extension's
   // bridge, as the panel's script does:
   // - notes: its execute bit is set (a refused program);
-  // - figure.pdf: replaced by a link to a .command (a swapped link);
+  // - figure.pdf: replaced by a link to the system's script (a swapped link);
   // - plain.pdf: replaced by a link to another PDF (a plain document, opened at the path the check answers).
   const planted = await plantedBuild("swapped", {
-    "run.command": (f) => fs.writeFileSync(f, "#!/bin/sh\nexit 0\n", { mode: 0o755 }),
+    [script]: (f) => fs.writeFileSync(f, scriptBody, { mode: 0o755 }),
     notes: (f) => fs.writeFileSync(f, "plain notes\n", { mode: 0o644 }),
     "figure.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
     "plain.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
@@ -614,14 +632,15 @@ test("a file swapped after the engine's check is refused by the extension's own 
     notes: (f) => fs.chmodSync(f, 0o755),
     "figure.pdf": (f) => {
       fs.rmSync(f);
-      fs.symlinkSync("run.command", f);
+      fs.symlinkSync(script, f);
     },
     "plain.pdf": (f) => {
       fs.rmSync(f);
       fs.symlinkSync("other.pdf", f);
     },
   };
-  const names = ["notes", "figure.pdf", ...(mac ? ["alias.pdf", "bound.pdf"] : []), "plain.pdf"];
+  const names = [...(executableBits ? ["notes"] : []), "figure.pdf", ...(mac ? ["alias.pdf", "bound.pdf"] : []), "plain.pdf"];
+  if (!executableBits) console.log("    notes left out: Windows has no execute bit to set on it");
   const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
   const host = (api.panel as any).host.bind(api.panel);
   let page: { connection: string; key: string } = { connection: "", key: "" };
@@ -671,8 +690,10 @@ test("a file swapped after the engine's check is refused by the extension's own 
   assert.deepEqual(sent, names.map((n) => path.join(planted.dir, n)));
   const before = "VS Code did not open or show {name}: checked just before opening, it ";
   const refusals: Record<string, RegExp> = {
-    notes: said(`${before}is marked as a program that can run. If you mean to run it, open it yourself in the file manager.`, { name: "notes" }, "start"),
-    "figure.pdf": said(`${before}is a file of type .{extension}, which runs a program when it is opened. If you mean to run it, open it yourself in the file manager.`, { name: "figure.pdf", extension: "command" }, "start"),
+    ...(executableBits
+      ? { notes: said(`${before}is marked as a program that can run. If you mean to run it, open it yourself in the file manager.`, { name: "notes" }, "start") }
+      : {}),
+    "figure.pdf": said(`${before}is a file of type .{extension}, which runs a program when it is opened. If you mean to run it, open it yourself in the file manager.`, { name: "figure.pdf", extension: scriptExt }, "start"),
     ...(mac
       ? {
           "alias.pdf": said(`${before}is a Finder alias, which may lead to a program. If you mean to open it, open it yourself in the Finder.`, { name: "alias.pdf" }, "start"),
@@ -698,7 +719,7 @@ test("from the extension's own connection: an output is shown at the path the ch
   const planted = await plantedBuild("own", {
     "paper.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
     "latest.pdf": (f) => fs.symlinkSync("paper.pdf", f),
-    "run.command": (f) => fs.writeFileSync(f, "#!/bin/sh\nexit 0\n", { mode: 0o755 }),
+    [script]: (f) => fs.writeFileSync(f, scriptBody, { mode: 0o755 }),
   });
   const realReveal = api.opener.reveal;
   const shown: string[] = [];
@@ -716,21 +737,21 @@ test("from the extension's own connection: an output is shown at the path the ch
   // plain document; a chapter marked executable (as on a volume that marks every file so) or given its own Open With
   // binding opens, under the project's own path.
   // (The panel's tab stays open: the tests after this one use it.)
-  const shownIn = (file: string) => vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => (t.input as any)?.uri?.fsPath === file));
-  for (const outside of [path.join(planted.dir, "run.command"), path.join(planted.dir, "paper.pdf"), path.join(root, "..", path.basename(root) + "-other", "one.md"), path.join(root, "chapters", "..", "..", "x.md")])
+  const shownIn = (file: string) => vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => (t.input as any)?.uri?.fsPath === fsPathOf(file)));
+  for (const outside of [path.join(planted.dir, script), path.join(planted.dir, "paper.pdf"), path.join(root, "..", path.basename(root) + "-other", "one.md"), path.join(root, "chapters", "..", "..", "x.md")])
     assert.equal(await vscode.commands.executeCommand("scholay.openFile", outside), false, outside);
-  assert.ok(!vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => (t.input as any)?.uri?.fsPath?.endsWith("run.command"))), "no editor shows the program");
+  assert.ok(!vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => (t.input as any)?.uri?.fsPath?.endsWith(script))), "no editor shows the program");
   const mode = fs.statSync(chapterFile).mode & 0o777;
   fs.chmodSync(chapterFile, 0o755);
   if (mac) execFileSync("/usr/bin/xattr", ["-w", "com.apple.LaunchServices.OpenWith", "bplist00", chapterFile]);
   try {
     assert.equal(await vscode.commands.executeCommand("scholay.openFile", chapterFile), true);
-    await until("the chapter in the editor", () => vscode.window.activeTextEditor?.document.uri.fsPath === chapterFile);
+    await until("the chapter in the editor", () => vscode.window.activeTextEditor?.document.uri.fsPath === fsPathOf(chapterFile));
   } finally {
     fs.chmodSync(chapterFile, mode);
     if (mac) execFileSync("/usr/bin/xattr", ["-d", "com.apple.LaunchServices.OpenWith", chapterFile]);
   }
-  const chapterTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => (t.input as any)?.uri?.fsPath === chapterFile);
+  const chapterTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => (t.input as any)?.uri?.fsPath === fsPathOf(chapterFile));
   assert.equal(chapterTabs.length, 1, "the chapter is open once, under the project's path");
   await vscode.window.tabGroups.close(chapterTabs);
   assert.ok(!shownIn(chapterFile));
