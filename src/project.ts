@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { EngineLink } from "./engine-link";
+import { inside } from "./paths";
 
 export type ProjectRow = { id: string; name: string; root: string };
 
@@ -70,6 +71,15 @@ export class CurrentProject {
   /** The absolute path of a project file named as the engine names it (relative, with forward slashes). */
   file(rel: string) {
     return this.row ? path.join(this.row.root, ...rel.split("/")) : null;
+  }
+
+  /**
+   * The absolute path of a project file named as the engine names it, for VS Code's editor: null when the name leads
+   * out of the project (judged on the path as written, `./paths.ts`).
+   */
+  inProject(rel: string) {
+    const f = this.file(rel);
+    return f && this.row && inside(this.row.root, f) ? f : null;
   }
 
   /** The project-relative path of a file, if it lies in the project. */

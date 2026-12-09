@@ -16,7 +16,6 @@ import { Citations } from "./citations";
 import { Builds } from "./builds";
 import { PanelView, type PanelPage } from "./panel";
 import { setLanguage, t, tError } from "./i18n";
-import { checkedPath } from "./open-check";
 
 export type Api = {
   link: EngineLink;
@@ -127,17 +126,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
   command("scholay.build", (arg?: unknown) => builds.build(arg));
   command("scholay.openOutput", (arg) => builds.open(arg));
   command("scholay.revealOutput", (arg) => builds.reveal(arg));
-  // A chapter the engine lists, opened in VS Code's editor: the path is checked as any other path from the engine is,
-  // and only the path the check answers is opened.
+  // A chapter the engine lists, opened in VS Code's editor. The editor shows text and runs nothing, so the system
+  // opener's check (`./open-check.ts`) is not applied: a chapter on a volume that marks every file executable, or with
+  // its own Open With binding, still opens. What is checked is that the path is a file of the project; it is opened
+  // under the project's own path (a link is not resolved), so the citation marks, the proposal's difference view and
+  // the project's context all name the same document.
   command("scholay.openFile", async (file: unknown) => {
     if (typeof file !== "string" || !path.isAbsolute(file)) return false;
-    try {
-      await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(await checkedPath(file)));
-      return true;
-    } catch (e) {
-      void vscode.window.showErrorMessage(tError(e));
+    const rel = project.relative(file);
+    const target = rel === null ? null : project.inProject(rel);
+    if (!target) {
+      void vscode.window.showErrorMessage(t("VS Code did not open {path}: it is not a file of this project.", { path: file }));
       return false;
     }
+    await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(target));
+    return true;
   });
   command("scholay.showChange", (arg: { changeId: string; path: string } | { data?: { changeId: string; path: string } }) =>
     proposals.show("changeId" in arg ? arg : arg.data!),

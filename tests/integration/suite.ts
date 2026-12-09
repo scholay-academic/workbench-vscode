@@ -5,11 +5,13 @@
  * independently of the extension. Nothing here stands in for the engine.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import { EngineClient } from "@scholay-workbench/protocol/socket";
 import type { Api } from "../../src/extension";
+import { translate, type Locale } from "../../src/i18n";
 
 const data = process.env.SCHOLAY_TEST_DATA!;
 const projectId = process.env.SCHOLAY_TEST_PROJECT!;
@@ -17,6 +19,27 @@ const chapterRel = process.env.SCHOLAY_TEST_CHAPTER!;
 const root = process.env.SCHOLAY_TEST_ROOT!;
 const chapterFile = path.join(root, chapterRel);
 const chapterUri = vscode.Uri.file(chapterFile);
+
+// VS Code's display language, and so Scholay's (English in the test instance, which has no language pack).
+const language = vscode.env.language.toLowerCase();
+const loc: Locale = language.startsWith("zh") ? "zh" : language.startsWith("ja") ? "ja" : "en";
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * A message as the extension writes it in the interface's language, as a pattern: the English text is the key, the
+ * catalogues give the rest; a placeholder given in `vars` is filled, any other matches anything. `at` anchors it.
+ */
+function said(en: string, vars: Record<string, string | number> = {}, at: "start" | "anywhere" = "anywhere") {
+  const text = translate(loc, en);
+  const pattern = text
+    .split(/(\{\w+\})/)
+    .map((part) => {
+      const m = /^\{(\w+)\}$/.exec(part);
+      if (!m) return escape(part);
+      return m[1] in vars ? escape(translate(loc, "{v}", { v: vars[m[1]] })) : ".*";
+    })
+    .join("");
+  return new RegExp(at === "start" ? `^${pattern}` : pattern);
+}
 
 const tests: { name: string; fn: () => Promise<void> }[] = [];
 const test = (name: string, fn: () => Promise<void>) => tests.push({ name, fn });
@@ -565,7 +588,9 @@ async function plantedBuild(suffix: string, files: Record<string, (file: string,
   return { id, dir: fs.realpathSync(dir), remove: () => fs.rmSync(recordFile, { force: true }) };
 }
 
-test("a file swapped after the engine's check is refused by the extension's own check; a plain document opens at the path the check answers", async () => {
+const mac = process.platform === "darwin";
+
+test("a file swapped after the engine's check is refused by the extension's own check, for each reason; a plain document opens at the path the check answers", async () => {
   // Outputs the engine finds fine when it checks them: a plain file with no type and no execute bit, and PDFs. A
   // page's stand-in receives the engine's `open` (the path the engine checked and resolved), changes what is at that
   // path as a program running as the person could in the moment between, and hands the request to the extension's
@@ -579,8 +604,13 @@ test("a file swapped after the engine's check is refused by the extension's own 
     "figure.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
     "plain.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
     "other.pdf": (f, pdf) => fs.copyFileSync(pdf, f),
+    ...(mac ? { "alias.pdf": (f: string, pdf: string) => fs.copyFileSync(pdf, f), "bound.pdf": (f: string, pdf: string) => fs.copyFileSync(pdf, f) } : {}),
   });
   const swaps: Record<string, (file: string) => void> = {
+    // - alias.pdf (macOS): replaced by a Finder alias (bookmark data, which is what an alias holds today);
+    // - bound.pdf (macOS): given a per-file Open With binding.
+    "alias.pdf": (f) => fs.writeFileSync(f, Buffer.concat([Buffer.from("book\0\0\0\0mark", "latin1"), Buffer.alloc(64)])),
+    "bound.pdf": (f) => execFileSync("/usr/bin/xattr", ["-w", "com.apple.LaunchServices.OpenWith", "bplist00", f]),
     notes: (f) => fs.chmodSync(f, 0o755),
     "figure.pdf": (f) => {
       fs.rmSync(f);
@@ -591,6 +621,7 @@ test("a file swapped after the engine's check is refused by the extension's own 
       fs.symlinkSync("other.pdf", f);
     },
   };
+  const names = ["notes", "figure.pdf", ...(mac ? ["alias.pdf", "bound.pdf"] : []), "plain.pdf"];
   const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
   const host = (api.panel as any).host.bind(api.panel);
   let page: { connection: string; key: string } = { connection: "", key: "" };
@@ -623,7 +654,7 @@ test("a file swapped after the engine's check is refused by the extension's own 
   const answers: Record<string, string> = {};
   const refusedBefore = api.opener.refused.length;
   try {
-    for (const n of ["notes", "figure.pdf", "plain.pdf"]) {
+    for (const n of names) {
       current = n;
       answers[n] = await stand.client.call("outputs.open", { projectId, buildId: planted.id, path: n }).then(
         () => "opened",
@@ -637,18 +668,29 @@ test("a file swapped after the engine's check is refused by the extension's own 
   }
   console.log(`    ${Object.entries(bridge).map(([n, m]) => `${n}: ${m}`).join("\n    ")}`);
   // The engine checked each path and sent it: the files were fine then.
-  assert.deepEqual(sent, ["notes", "figure.pdf", "plain.pdf"].map((n) => path.join(planted.dir, n)));
-  assert.match(bridge.notes, /^VS Code did not open or show notes: checked just before opening, it is marked as a program that can run/);
-  assert.match(bridge["figure.pdf"], /^VS Code did not open or show figure\.pdf: checked just before opening, it is a file of type \.command/);
-  assert.match(answers.notes, /^refused: /);
-  assert.match(answers["figure.pdf"], /^refused: /);
+  assert.deepEqual(sent, names.map((n) => path.join(planted.dir, n)));
+  const before = "VS Code did not open or show {name}: checked just before opening, it ";
+  const refusals: Record<string, RegExp> = {
+    notes: said(`${before}is marked as a program that can run. If you mean to run it, open it yourself in the file manager.`, { name: "notes" }, "start"),
+    "figure.pdf": said(`${before}is a file of type .{extension}, which runs a program when it is opened. If you mean to run it, open it yourself in the file manager.`, { name: "figure.pdf", extension: "command" }, "start"),
+    ...(mac
+      ? {
+          "alias.pdf": said(`${before}is a Finder alias, which may lead to a program. If you mean to open it, open it yourself in the Finder.`, { name: "alias.pdf" }, "start"),
+          "bound.pdf": said(`${before}is set to open in an application chosen for this one file, which may run it. If you mean to open it, open it yourself in the Finder.`, { name: "bound.pdf" }, "start"),
+        }
+      : {}),
+  };
+  for (const [n, pattern] of Object.entries(refusals)) {
+    assert.match(bridge[n], pattern, `${n}: ${bridge[n]}`);
+    assert.match(answers[n], /^refused: /, `${n}: ${answers[n]}`);
+  }
   assert.equal(bridge["plain.pdf"], "opened");
   assert.equal(answers["plain.pdf"], "opened");
   // Only the plain document reached the system's opener, at the path the check answered (the link followed).
   assert.deepEqual(opened, [path.join(planted.dir, "other.pdf")]);
   assert.deepEqual(
     api.opener.refused.slice(refusedBefore).map((r) => [r.fn, path.basename(r.path)]),
-    [["open", "notes"], ["open", "figure.pdf"]],
+    Object.keys(refusals).map((n) => ["open", n]),
   );
 });
 
@@ -669,14 +711,33 @@ test("from the extension's own connection: an output is shown at the path the ch
   }
   assert.deepEqual(shown, [path.join(planted.dir, "paper.pdf")]);
   assert.deepEqual(api.opener.asked.at(-1), { fn: "reveal", path: path.join(planted.dir, "paper.pdf") });
-  // A chapter's row opens the chapter in the editor through the same check: a path that is a program is not opened.
+  // A chapter's row opens the chapter in VS Code's editor, which runs nothing: the system opener's check is not
+  // applied there, only that the path is a file of the project. A path outside the project is not opened, even a
+  // plain document; a chapter marked executable (as on a volume that marks every file so) or given its own Open With
+  // binding opens, under the project's own path.
   // (The panel's tab stays open: the tests after this one use it.)
-  assert.equal(await vscode.commands.executeCommand("scholay.openFile", path.join(planted.dir, "run.command")), false);
+  const shownIn = (file: string) => vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => (t.input as any)?.uri?.fsPath === file));
+  for (const outside of [path.join(planted.dir, "run.command"), path.join(planted.dir, "paper.pdf"), path.join(root, "..", path.basename(root) + "-other", "one.md"), path.join(root, "chapters", "..", "..", "x.md")])
+    assert.equal(await vscode.commands.executeCommand("scholay.openFile", outside), false, outside);
   assert.ok(!vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => (t.input as any)?.uri?.fsPath?.endsWith("run.command"))), "no editor shows the program");
-  assert.equal(await vscode.commands.executeCommand("scholay.openFile", chapterFile), true);
-  await until("the chapter in the editor", () => vscode.window.activeTextEditor?.document.uri.fsPath === fs.realpathSync(chapterFile));
-  const chapterTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => (t.input as any)?.uri?.fsPath === fs.realpathSync(chapterFile));
+  const mode = fs.statSync(chapterFile).mode & 0o777;
+  fs.chmodSync(chapterFile, 0o755);
+  if (mac) execFileSync("/usr/bin/xattr", ["-w", "com.apple.LaunchServices.OpenWith", "bplist00", chapterFile]);
+  try {
+    assert.equal(await vscode.commands.executeCommand("scholay.openFile", chapterFile), true);
+    await until("the chapter in the editor", () => vscode.window.activeTextEditor?.document.uri.fsPath === chapterFile);
+  } finally {
+    fs.chmodSync(chapterFile, mode);
+    if (mac) execFileSync("/usr/bin/xattr", ["-d", "com.apple.LaunchServices.OpenWith", chapterFile]);
+  }
+  const chapterTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => (t.input as any)?.uri?.fsPath === chapterFile);
+  assert.equal(chapterTabs.length, 1, "the chapter is open once, under the project's path");
   await vscode.window.tabGroups.close(chapterTabs);
+  assert.ok(!shownIn(chapterFile));
+  // The difference view's left side is a file of the project too: a proposal path that leads out of it is not shown.
+  const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).length;
+  await vscode.commands.executeCommand("scholay.showChange", { changeId: "none", path: "../outside.md" });
+  assert.equal(vscode.window.tabGroups.all.flatMap((g) => g.tabs).length, tabs, "nothing was opened for a path outside the project");
 });
 
 test("a forged host request is refused before any dialog or opening: a made-up id, a wrong key, another name, no key", async () => {

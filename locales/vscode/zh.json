@@ -38,6 +38,8 @@
   "VS Code did not open or show {name}: checked just before opening, it is a file of type .{extension}, which runs a program when it is opened. If you mean to run it, open it yourself in the file manager.": "VS Code 没有打开或显示 {name}：打开前的最后一次检查发现它是 .{extension} 类型的文件，一打开就会运行程序。如果你确实要运行它，请自己在文件管理器中打开。",
   "VS Code did not open or show {name}: checked just before opening, it is marked as a program that can run. If you mean to run it, open it yourself in the file manager.": "VS Code 没有打开或显示 {name}：打开前的最后一次检查发现它被标记为可运行的程序。如果你确实要运行它，请自己在文件管理器中打开。",
   "VS Code did not open or show {name}: checked just before opening, it is set to open in an application chosen for this one file, which may run it. If you mean to open it, open it yourself in the Finder.": "VS Code 没有打开或显示 {name}：打开前的最后一次检查发现它被设置为用专为这一个文件选定的应用程序打开，而该应用程序可能会运行它。如果你确实要打开它，请自己在访达中打开。",
+  "VS Code did not open or show {name}: checked just before opening, it may run a program when it is opened ({reason}). If you mean to open it, open it yourself in the file manager.": "VS Code 没有打开或显示 {name}：打开前的最后一次检查发现它一打开就可能运行程序（{reason}）。如果你确实要打开它，请自己在文件管理器中打开。",
+  "VS Code did not open {path}: it is not a file of this project.": "VS Code 没有打开 {path}：它不是这个项目的文件。",
   "VS Code did not open {path}: there was nothing there when it was checked just before opening.": "VS Code 没有打开 {path}：在打开前的最后一次检查中，那里什么都没有。",
   "VS Code does not open Obsidian vaults": "VS Code 不会打开 Obsidian 仓库",
   "What to build": "要构建什么",

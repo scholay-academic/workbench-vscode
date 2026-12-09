@@ -38,6 +38,8 @@
   "VS Code did not open or show {name}: checked just before opening, it is a file of type .{extension}, which runs a program when it is opened. If you mean to run it, open it yourself in the file manager.": "VS Code は {name} を開くことも表示することもしませんでした：開く直前の確認で、開くとプログラムが実行される .{extension} 形式のファイルでした。実行するつもりなら、ファイルマネージャーでご自身で開いてください。",
   "VS Code did not open or show {name}: checked just before opening, it is marked as a program that can run. If you mean to run it, open it yourself in the file manager.": "VS Code は {name} を開くことも表示することもしませんでした：開く直前の確認で、実行できるプログラムとして印が付いていました。実行するつもりなら、ファイルマネージャーでご自身で開いてください。",
   "VS Code did not open or show {name}: checked just before opening, it is set to open in an application chosen for this one file, which may run it. If you mean to open it, open it yourself in the Finder.": "VS Code は {name} を開くことも表示することもしませんでした：開く直前の確認で、このファイルだけに選ばれたアプリケーションで開くよう設定されており、そのアプリケーションが実行する可能性がありました。開くつもりなら、Finder でご自身で開いてください。",
+  "VS Code did not open or show {name}: checked just before opening, it may run a program when it is opened ({reason}). If you mean to open it, open it yourself in the file manager.": "VS Code は {name} を開くことも表示することもしませんでした：開く直前の確認で、開くとプログラムが実行される可能性がありました（{reason}）。開くつもりなら、ファイルマネージャーでご自身で開いてください。",
+  "VS Code did not open {path}: it is not a file of this project.": "VS Code は {path} を開きませんでした：このプロジェクトのファイルではありません。",
   "VS Code did not open {path}: there was nothing there when it was checked just before opening.": "VS Code は {path} を開きませんでした：開く直前の確認で、そこには何もありませんでした。",
   "VS Code does not open Obsidian vaults": "VS Code は Obsidian の保管庫を開きません",
   "What to build": "何をビルドするか",

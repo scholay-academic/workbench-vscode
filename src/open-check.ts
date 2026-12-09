@@ -1,5 +1,5 @@
 /**
- * The last step before the extension hands a path to the system or to VS Code's editor: the protocol's
+ * The last step before the extension hands a path to the system (its default application or file manager): the protocol's
  * `checkBeforeOpening` (`@scholay-workbench/protocol/open-check/node`), run here and now on the path the engine or the
  * panel named. Only the path it answers (every link followed) is opened; anything it refuses is answered with an
  * error and opened by nobody. The rule and its lists of programs are the protocol's: the extension holds none.
@@ -23,8 +23,17 @@ export function refusalMessage(check: Refused): string {
       return t("VS Code did not open or show {name}: checked just before opening, it is a Finder alias, which may lead to a program. If you mean to open it, open it yourself in the Finder.", { name: r.name });
     case "bound":
       return t("VS Code did not open or show {name}: checked just before opening, it is set to open in an application chosen for this one file, which may run it. If you mean to open it, open it yourself in the Finder.", { name: r.name });
-    default:
+    case "executable":
       return t("VS Code did not open or show {name}: checked just before opening, it is marked as a program that can run. If you mean to run it, open it yourself in the file manager.", { name: r.name });
+    default: {
+      // A reason a later protocol adds is a type error here until it has its own message; at run time, with a
+      // protocol newer than this build, it is named for what it is: a reason this extension does not know.
+      const unknown: never = r;
+      return t("VS Code did not open or show {name}: checked just before opening, it may run a program when it is opened ({reason}). If you mean to open it, open it yourself in the file manager.", {
+        name: (unknown as { name: string }).name,
+        reason: (unknown as { kind: string }).kind,
+      });
+    }
   }
 }
 

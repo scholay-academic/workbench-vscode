@@ -55,11 +55,19 @@ export class Proposals {
     return this.rows().find((r) => r.changeId === changeId) ?? null;
   }
 
-  /** Show one file of a proposal beside the file as it stands. */
+  /**
+   * Show one file of a proposal beside the file as it stands, in VS Code's difference view. As a chapter opened from
+   * the side bar, it is shown in the editor, which runs nothing: the path the engine named must be a file of the
+   * project (`CurrentProject.inProject`), and the system opener's check is not applied.
+   */
   async show(arg: { changeId: string; path: string }) {
     const projectId = await this.project.id();
-    const file = this.project.file(arg.path);
-    if (!projectId || !file) return;
+    const file = this.project.inProject(arg.path);
+    if (!projectId) return;
+    if (!file) {
+      void vscode.window.showErrorMessage(t("VS Code did not open {path}: it is not a file of this project.", { path: arg.path }));
+      return;
+    }
     const row = this.row(arg.changeId);
     const title = t("{file}: as it stands ↔ as proposed", { file: arg.path.split("/").pop() ?? arg.path });
     const left = vscode.Uri.file(file);
