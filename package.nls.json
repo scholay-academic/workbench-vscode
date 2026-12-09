@@ -19,5 +19,10 @@
   "command.keepHeld": "Keep as a version",
   "command.undoHeld": "Undo",
   "command.checkCitations": "Show the citation problems",
-  "capabilities.untrustedWorkspaces": "Scholay starts its engine, a program on this machine, and asks it about the folder. It does not run in a folder you have not trusted."
+  "capabilities.untrustedWorkspaces": "Scholay starts its engine, a program on this machine, and asks it about the folder. It does not run in a folder you have not trusted.",
+  "command.openPanel": "Open the panel",
+  "command.openLibrary": "Open the library",
+  "command.openCitations": "Open the citations page",
+  "command.openOutputs": "Open the outputs page",
+  "command.openAssistant": "Open the assistant"
 }

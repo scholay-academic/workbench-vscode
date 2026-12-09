@@ -2,7 +2,7 @@
  * Scholay Workbench in VS Code: a shell over the engine. When a workspace folder is a Scholay project, the extension
  * starts or attaches to the one engine for the data folder set in its settings, shows the project's state in the
  * side bar, takes a save in through the engine, offers citation keys from the library, shows proposals in the
- * difference view, and builds outputs. Every rule is the engine's; this calls its named operations.
+ * difference view, builds outputs, and shows the panel's pages (library, citations, outputs, assistant) in a webview. Every rule is the engine's; this calls its named operations.
  */
 import path from "node:path";
 import * as vscode from "vscode";
@@ -14,6 +14,7 @@ import { Writing } from "./writing";
 import { ProposalDocuments, Proposals, proposalScheme } from "./proposals";
 import { Citations } from "./citations";
 import { Builds } from "./builds";
+import { PanelView, type PanelPage } from "./panel";
 import { setLanguage, t, tError } from "./i18n";
 
 export type Api = {
@@ -23,6 +24,7 @@ export type Api = {
   writing: Writing;
   citations: Citations;
   builds: Builds;
+  panel: PanelView;
   /** Read by the integration tests only. */
   opener: typeof opener;
   /** Everything read again; resolves once the side bar's data is in. */
@@ -46,6 +48,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
   const citations = new Citations(link, project);
   const builds = new Builds(link, project);
   const previews = new ProposalDocuments(link);
+  const panel = new PanelView(context, link, project);
   const proposals = new Proposals(link, project, () => tree.last.history ?? []);
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -79,6 +82,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
     writing,
     citations,
     builds,
+    panel,
     { dispose: () => link.close() },
     vscode.workspace.registerTextDocumentContentProvider(proposalScheme, previews),
     link.onEvent((e) => {
@@ -137,6 +141,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
     const projectId = await project.id();
     if (id && projectId) await writing.undo(projectId, id);
   });
+  const pages: [string, PanelPage][] = [
+    ["scholay.openPanel", "project"],
+    ["scholay.openLibrary", "library"],
+    ["scholay.openCitations", "citations"],
+    ["scholay.openOutputs", "output"],
+    ["scholay.openAssistant", "assistant"],
+  ];
+  for (const [id, page] of pages) command(id, () => panel.show(page));
   command("scholay.checkCitations", async () => {
     await citations.refresh();
     await vscode.commands.executeCommand("workbench.actions.view.problems");
@@ -156,7 +168,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Api> {
   })();
   await ready;
 
-  return { link, project, tree, writing, citations, builds, opener, refresh };
+  return { link, project, tree, writing, citations, builds, panel, opener, refresh };
 }
 
 export function deactivate() {

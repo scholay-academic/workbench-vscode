@@ -19,5 +19,10 @@
   "command.declineChange": "拒绝",
   "command.keepHeld": "保留为一个版本",
   "command.undoHeld": "撤销",
-  "capabilities.untrustedWorkspaces": "Scholay 会启动本机上的引擎程序，并向它询问此文件夹。在你未信任的文件夹中它不会运行。"
+  "capabilities.untrustedWorkspaces": "Scholay 会启动本机上的引擎程序，并向它询问此文件夹。在你未信任的文件夹中它不会运行。",
+  "command.openPanel": "打开面板",
+  "command.openLibrary": "打开资源库",
+  "command.openCitations": "打开引用页面",
+  "command.openOutputs": "打开输出页面",
+  "command.openAssistant": "打开助手"
 }

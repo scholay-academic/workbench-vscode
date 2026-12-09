@@ -1,0 +1,3 @@
+@scholay-workbench/panel 0.1.0, built by scripts/sync-panel.mjs (the panel's own pack:panel) from
+https://github.com/scholay-workbench/workbench-web at 3f9181a157f522cda25f16250ba46b0075bee559.
+Only what the VS Code extension uses is kept: the webview build, webview-html, the licences and docs/.

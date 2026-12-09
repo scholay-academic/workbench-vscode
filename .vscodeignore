@@ -7,3 +7,9 @@
 !media/**
 !README.md
 !LICENSE
+!vendor/panel/dist/webview/**
+!vendor/panel/dist/THIRD_PARTY_LICENSES.txt
+!vendor/panel/LICENSE
+!vendor/panel/THIRD_PARTY.md
+!vendor/panel/SOURCE.txt
+!vendor/protocol/LICENSE

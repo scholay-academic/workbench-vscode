@@ -14,6 +14,10 @@ const skip = kit && fs.existsSync(kit) ? false : kit ? `no engine at SCHOLAY_KIT
 const logFile = () => path.join(data, "..", `${path.basename(data)}-engine.log`);
 const data = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "scholay-vscode-unit-")));
 const links: EngineLink[] = [];
+// The engine started here takes its projects and library folders inside the temporary data folder, never the
+// person's own (whose defaults are in the home folder).
+process.env.SCHOLAY_PROJECTS_ROOT = path.join(data, "Projects");
+process.env.SCHOLAY_LIBRARY_ROOT = path.join(data, "Library");
 
 after(async () => {
   for (const l of links) l.close();

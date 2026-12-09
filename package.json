@@ -142,10 +142,45 @@
         "command": "scholay.checkCitations",
         "title": "%command.checkCitations%",
         "category": "Scholay"
+      },
+      {
+        "command": "scholay.openPanel",
+        "title": "%command.openPanel%",
+        "category": "Scholay",
+        "icon": "$(window)"
+      },
+      {
+        "command": "scholay.openLibrary",
+        "title": "%command.openLibrary%",
+        "category": "Scholay",
+        "icon": "$(library)"
+      },
+      {
+        "command": "scholay.openCitations",
+        "title": "%command.openCitations%",
+        "category": "Scholay",
+        "icon": "$(quote)"
+      },
+      {
+        "command": "scholay.openOutputs",
+        "title": "%command.openOutputs%",
+        "category": "Scholay",
+        "icon": "$(package)"
+      },
+      {
+        "command": "scholay.openAssistant",
+        "title": "%command.openAssistant%",
+        "category": "Scholay",
+        "icon": "$(hubot)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "scholay.openPanel",
+          "when": "view == scholay.project",
+          "group": "navigation@0"
+        },
         {
           "command": "scholay.recordVersion",
           "when": "view == scholay.project",
@@ -243,6 +278,26 @@
         {
           "command": "scholay.refresh",
           "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.openPanel",
+          "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.openLibrary",
+          "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.openCitations",
+          "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.openOutputs",
+          "when": "scholay.isProject"
+        },
+        {
+          "command": "scholay.openAssistant",
+          "when": "scholay.isProject"
         }
       ]
     }
@@ -256,9 +311,11 @@
     "test": "npm run build && node scripts/integration.mjs",
     "package": "npm run build && node -e \"require('fs').mkdirSync('dist-vsix',{recursive:true})\" && vsce package --no-dependencies --out dist-vsix/scholay-workbench.vsix",
     "sync:locales": "node scripts/sync-locales.mjs",
-    "sync:protocol": "node scripts/sync-protocol.mjs"
+    "sync:protocol": "node scripts/sync-protocol.mjs",
+    "sync:panel": "node scripts/sync-panel.mjs"
   },
   "dependencies": {
+    "@scholay-workbench/panel": "file:vendor/panel",
     "@scholay-workbench/protocol": "file:vendor/protocol"
   },
   "devDependencies": {

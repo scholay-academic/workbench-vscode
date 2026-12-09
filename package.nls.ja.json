@@ -19,5 +19,10 @@
   "command.declineChange": "拒否",
   "command.keepHeld": "バージョンとして残す",
   "command.undoHeld": "取り消す",
-  "capabilities.untrustedWorkspaces": "Scholay はこのマシン上のエンジンを起動し、このフォルダーについて問い合わせます。信頼していないフォルダーでは動きません。"
+  "capabilities.untrustedWorkspaces": "Scholay はこのマシン上のエンジンを起動し、このフォルダーについて問い合わせます。信頼していないフォルダーでは動きません。",
+  "command.openPanel": "パネルを開く",
+  "command.openLibrary": "ライブラリを開く",
+  "command.openCitations": "引用ページを開く",
+  "command.openOutputs": "出力ページを開く",
+  "command.openAssistant": "アシスタントを開く"
 }

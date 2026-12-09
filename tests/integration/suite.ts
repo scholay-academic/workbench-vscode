@@ -339,6 +339,111 @@ test("a protected file changed outside Scholay is held at the gate, shown to dec
   assert.ok(!(await children()).map(labelOf).some((l) => l.startsWith("To decide")));
 });
 
+const servedState = () => client.call<{ listening: boolean; port?: number; origins?: string[] }>("engine.serveState");
+const panelConnections = async () =>
+  (await client.call<{ id: string; name: string; closedAt?: number }[]>("engine.connections")).filter((c) => c.name === "panel (VS Code)" && !c.closedAt);
+
+test("the panel opens in a webview: the door takes the webview's origin, and the panel connects with the token it was posted", async () => {
+  assert.equal((await servedState()).listening, false, "no door listened before");
+  await vscode.commands.executeCommand("scholay.openLibrary");
+  const conns = await until("the panel's WebSocket connection to the engine", async () => {
+    const c = await panelConnections();
+    return c.length ? c : null;
+  }, 60_000).catch((e) => {
+    throw new Error(`${e.message}; the panel's trace: ${api.panel.trace.join(" | ")}`);
+  });
+  assert.equal(conns.length, 1);
+  const state = await servedState();
+  assert.ok(state.listening);
+  assert.equal(state.origins?.length, 1, JSON.stringify(state));
+  assert.match(state.origins![0], /^vscode-webview:\/\/[a-z0-9-]+$/);
+  assert.ok(api.panel.trace.includes(`door ${state.origins![0]}`), api.panel.trace.join(" | "));
+  // The token reached the page only in the answer to its `door` message: it is not in the page the extension set.
+  const token = JSON.parse(fs.readFileSync(path.join(data, "serve.json"), "utf8")).token as string;
+  const html = api.panel.webview!.html;
+  assert.ok(html.length > 0 && !html.includes(token));
+  assert.match(html, /script-src 'nonce-[A-Za-z0-9_-]{16,}'/);
+  assert.match(html, /#\/library\?project=/);
+  console.log(`    ${api.panel.trace.join(" | ")}`);
+});
+
+test("a host request from the panel's connection is answered with VS Code's own file dialog", async () => {
+  if (!process.env.SCHOLAY_TEST_DRIVEN) {
+    console.log("    SKIPPED: SCHOLAY_PLAYWRIGHT is not set, so nothing clicks in the webview");
+    return;
+  }
+  const signals = process.env.SCHOLAY_TEST_SIGNALS!;
+  const file = process.env.SCHOLAY_TEST_IMPORT!;
+  const name = path.basename(file);
+  const names = async () => (await client.call<{ assets: { name: string }[] }>("library.snapshot")).assets.map((a) => a.name);
+  assert.ok(!(await names()).includes(name));
+  // Opening a file must not start the user's applications in a test: the opener notes the path instead.
+  const realOpen = api.opener.open;
+  api.opener.open = async () => undefined;
+  let done: any;
+  try {
+    fs.writeFileSync(path.join(signals, "panel-ready.json"), JSON.stringify({ file, out: process.env.SCHOLAY_TEST_OUT }));
+    done = await until("the driver to finish in the webview", () => {
+      const f = path.join(signals, "panel-done.json");
+      return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
+    }, 120_000);
+  } finally {
+    api.opener.open = realOpen;
+  }
+  console.log(`    driver: ${JSON.stringify(done)}`);
+  assert.ok(done.ok, done.error);
+  assert.match(done.afterLink, /^#\/citations/, "the panel's own link moved the page");
+  const listed = await until(`${name} in the library`, async () => ((await names()).includes(name) ? await names() : null), 30_000);
+  assert.ok(listed.includes(name));
+  assert.ok(api.panel.trace.includes("host pickFiles"), api.panel.trace.join(" | "));
+  assert.ok(done.shown, "the panel shows the record it imported");
+  // The record's file, opened from the panel: the engine's `open` came over the panel's connection, the extension
+  // checked the path (in the library folder) and opened it.
+  const asked = api.opener.asked.at(-1);
+  assert.equal(asked?.fn, "open", api.panel.trace.join(" | "));
+  assert.equal(path.basename(asked!.path), name);
+  assert.ok(asked!.path.startsWith(fs.realpathSync(path.join(data, "Library"))), `${asked!.path} is in the test's library folder`);
+  assert.ok(api.panel.trace.includes("host open"));
+});
+
+test("a page that reports an origin that is not a webview's is refused, and the door is not changed", async () => {
+  const before = await servedState();
+  // What the page's script could send: answered with an error, never added to the door.
+  const refused = await (api.panel as any).door("http://127.0.0.1:1234").then(
+    () => null,
+    (e: Error) => e.message,
+  );
+  assert.ok(refused, "refused");
+  const after = await servedState();
+  assert.deepEqual(after.origins, before.origins);
+  assert.equal(after.port, before.port);
+});
+
+test("the panel may not open a file outside Scholay's folders, nor a program inside them", async () => {
+  const host = (api.panel as any).host.bind(api.panel);
+  const request = (name: string) => ({ id: "engine-99", name, connection: "c-test" });
+  await assert.rejects(host("open", { path: "/etc/hosts" }, request("open")), /only files in Scholay/);
+  const script = path.join(root, "run.command");
+  fs.writeFileSync(script, "#!/bin/sh\necho ran\n", { mode: 0o755 });
+  try {
+    await assert.rejects(host("open", { path: script }, request("open")), /folder or a program/);
+  } finally {
+    fs.rmSync(script, { force: true });
+  }
+  await assert.rejects(host("open", { path: chapterFile }, { id: null, name: "open", connection: "c-test" }), /which request/);
+  await assert.rejects(host("openVault", { path: root }, request("openVault")), /Obsidian/);
+  assert.equal(api.opener.asked.filter((a) => a.path === "/etc/hosts" || a.path.endsWith("run.command")).length, 0);
+});
+
+test("closing the panel closes the door the extension opened", async () => {
+  const before = await servedState();
+  assert.ok(before.listening);
+  const panel = (api.panel as any).panel as vscode.WebviewPanel;
+  panel.dispose();
+  await until("the door to close", async () => !(await servedState()).listening);
+  await until("the panel's connection to end", async () => (await panelConnections()).length === 0);
+});
+
 export async function run() {
   const failed: string[] = [];
   for (const t of tests) {

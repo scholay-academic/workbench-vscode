@@ -11,19 +11,21 @@ No dates are promised.
 
 | Step | State |
 | --- | --- |
-| V1 | Side bar built and tested (2026-12-09); the panel's pages in a webview wait for W5. Since the review of 2026-12-09: the engine is only the one the settings name (never a copy found in a project folder), the extension does not run in a folder that is not trusted, and a workspace cannot name the engine or Node |
+| V1 | Side bar built and tested (2026-12-09). Since the review of 2026-12-09: the engine is only the one the settings name (never a copy found in a project folder), the extension does not run in a folder that is not trusted, and a workspace cannot name the engine or Node. The panel's pages in a webview built and tested (2026-12-09, against the panel at workbench-web `3f9181a`); its host-request bridge waits, before any release, for an engine operation that names the host requests waiting on a connection |
 | V2 | Built and tested (2026-12-09). Only a save the person makes is a version, not one auto save makes. A held change to a protected file is produced and kept in the tests; a change held during a job (an assistant turn), `gate.undo`, and an assistant turn's change set (`changes.accept`, `changes.reject`) are answered but not produced in the tests |
 | V3 | Built and tested (2026-12-09): web page, PDF and Word builds of a sample project, the step names the progress showed, and a failed build's log. Stopping a build (`outputs.stop`, from the progress notification's cancel) is not tested |
 | V4 | Not started: nothing is published |
 
 Tested means: the integration tests in a VS Code downloaded for testing (1.149.1 on macOS arm64), with a real engine on a temporary data folder and a project the engine made, and a second run with workspace trust on, a folder that is not trusted and the packaged extension installed. Not tried on Linux or Windows, in a VS Code shown in Chinese or Japanese (started with `--locale`), or on a real project.
 
-Asked of the engine: a listing of the open proposals. The engine gives their count (`manuscript.overview`) but not the rows, so the side bar picks them from `manuscript.history` with the filter the engine uses for the count.
+Tested for the panel: the integration tests open the webview, see the door take the webview's origin and the panel connect with the token it was posted, and drive the webview from outside with Playwright over the test instance's debugging port: one of the panel's links, *Import files…* answered with VS Code's own file dialog (the engine's `pickFiles` on the panel's connection), and *Open the file* (the engine's `open`, the path checked and noted, no application started). A refused origin, `open` of a path outside Scholay's folders and of a program, and the door closed with the panel are tested too. `pickSavePath`, `confirm` and `reveal` from the panel are not produced in the tests.
+
+Asked of the engine: a listing of the host requests waiting on a connection, so a host can answer only those (the panel's `docs/embedding.md`, "What the host should check"); until then the extension bounds `open` and `reveal` by path. And a listing of the open proposals. The engine gives their count (`manuscript.overview`) but not the rows, so the side bar picks them from `manuscript.history` with the filter the engine uses for the count.
 
 ## V1. A shell over the engine
 
 - Open a Scholay project folder: the extension starts or attaches to the engine and shows the project's state in a side bar. **Done.**
-- The panel's pages in a webview: Library, Citations, Output, Assistant. **Waits for W5.** Opening the served door's address in a webview is left out: the token is never put in an address, and the sign-in page's cookie (`SameSite=Strict`) would not be sent from a frame inside a webview (reasoned, not tried). The panel is to be loaded as the extension's local resources, given the token by `postMessage`, with the webview's origin allowed by the door.
+- The panel's pages in a webview: Library, Citations, Output, Assistant. **Done** (the panel vendored in `vendor/panel`, loaded as the extension's own files under its nonce policy; the door opened with the webview's origin; the token given only by `postMessage`; host requests answered with VS Code's dialogs). Not to be released before the engine can name a connection's waiting host requests. Asked of the panel (W5): take VS Code's `webview.cspSource` as given, take the extension's messages although VS Code sets `window.parent = window`, and move the page on its own `#/` links although VS Code cancels link clicks; the extension does these in a script of its own until the panel does (README, "Not here yet, or not shown").
 
 ## V2. Writing in the editor
 
