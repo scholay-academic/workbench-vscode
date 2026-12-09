@@ -132,7 +132,11 @@ export class EngineLink {
     return set ? path.resolve(set) : null;
   }
 
-  private async start(dataDir: string): Promise<EngineLock> {
+  /**
+   * Start the engine and wait for its lock. `stale`: a lock left by an engine that is gone, whose process number
+   * another process now has (Windows gives numbers out again soon); only a lock with another token is the new one's.
+   */
+  private async start(dataDir: string, stale: EngineLock | null = null): Promise<EngineLock> {
     const engine = this.enginePath();
     if (!engine) throw new LinkError("No engine runs for {folder}, and none is set: set Scholay's engine path in the settings", "no-engine", { folder: dataDir });
     if (!fs.existsSync(engine)) throw new LinkError("The engine file is not there: {path}", "no-engine", { path: engine });
@@ -169,7 +173,7 @@ export class EngineLink {
     const end = Date.now() + 15_000;
     while (Date.now() < end) {
       const lock = readLock(dataDir);
-      if (lock) return lock;
+      if (lock && lock.token !== stale?.token) return lock;
       if (failed) throw new LinkError((failed as Error).message, "start-failed");
       if (exited !== undefined) throw new LinkError(told() || `The engine exited with code ${exited}`, "start-failed");
       await new Promise((r) => setTimeout(r, 100));
@@ -179,13 +183,27 @@ export class EngineLink {
 
   private async connect(): Promise<EngineClient> {
     const dataDir = this.dataDir;
-    let lock = readLock(dataDir);
     this.started = false;
-    if (!lock) {
-      lock = await this.start(dataDir);
-      this.started = true;
+    const found = readLock(dataDir);
+    let connected: Awaited<ReturnType<typeof EngineClient.connect>> | null = null;
+    // A live engine writes its lock only once its door listens, so a door that refuses the connection belongs to an
+    // engine that is gone: its lock was left behind (an engine ended by the system writes no goodbye) and its process
+    // number is in use again. The engine started now takes the lock's place.
+    let stale: EngineLock | null = null;
+    if (found) {
+      try {
+        connected = await EngineClient.connect(found.port, found.token, this.host, this.clientName);
+      } catch (e: any) {
+        if (e?.code !== "ECONNREFUSED") throw e;
+        stale = found;
+      }
     }
-    const { client, engine } = await EngineClient.connect(lock.port, lock.token, this.host, this.clientName);
+    if (!connected) {
+      const lock = await this.start(dataDir, stale);
+      this.started = true;
+      connected = await EngineClient.connect(lock.port, lock.token, this.host, this.clientName);
+    }
+    const { client, engine } = connected;
     this.info = engine;
     client.onEvent((e) => {
       for (const l of this.listeners) l(e);

@@ -88,3 +88,37 @@ test("events reach the link, and a project made through operations is found by i
   assert.ok(fs.existsSync(path.join(root, "scholay.project.json")));
   assert.equal((await link.call<{ id: string } | null>("projects.at", { root }))?.id, p.id);
 });
+
+test("a lock left by an engine that is gone, its process number in use again, gives way to the engine the link starts", { skip }, async () => {
+  // An engine ended by the system (on Windows any signal does that) leaves its lock, and Windows soon gives its
+  // process number to another process: here this test's own, with a port nothing listens on.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "scholay-vscode-stale-")));
+  const net = await import("node:net");
+  const port = await new Promise<number>((resolve) => {
+    const s = net.createServer().listen(0, "127.0.0.1", () => {
+      const p = (s.address() as { port: number }).port;
+      s.close(() => resolve(p));
+    });
+  });
+  fs.writeFileSync(path.join(dir, "engine.lock"), JSON.stringify({ pid: process.pid, port, token: "left-behind", version: "0", protocol: "0", startedAt: 0 }));
+  const log = () => path.join(dir, "..", `${path.basename(dir)}-engine.log`);
+  const link = new EngineLink(() => ({ dataFolder: dir, enginePath: kit, nodePath: process.execPath }), {}, "unit-stale", log);
+  try {
+    const info = await link.call<{ dataDir: string }>("engine.info");
+    assert.equal(link.started, true, "an engine was started");
+    assert.equal(fs.realpathSync.native(info.dataDir), dir);
+    const lock = readLock(dir);
+    assert.ok(lock && lock.token !== "left-behind" && lock.pid !== process.pid, "the new engine's lock took the place of the one left");
+    await link.call("engine.stop");
+    for (let i = 0; i < 50 && readLock(dir); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(readLock(dir), null, "the engine stopped through its door took its lock away");
+  } finally {
+    link.close();
+    fs.rmSync(log(), { force: true });
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    } catch (e: any) {
+      console.log(`left the temporary folder ${dir}: ${e?.code ?? e}`);
+    }
+  }
+});

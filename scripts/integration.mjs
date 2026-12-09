@@ -75,10 +75,30 @@ const readLock = (dir = data) => {
   }
 };
 
+/**
+ * Stop the engine that runs for a data folder through its own door (engine.stop), so it closes its store and takes
+ * its lock away on every system: on Windows a signal ends a process without running its handlers, and the lock it
+ * leaves names a process number Windows soon gives to another process. A lock whose door refuses the connection is
+ * such a leftover: no process is ended for it, and it is removed with the test's data folder.
+ */
 async function stopEngine(dir = data) {
   const lock = readLock(dir);
   if (!lock) return null;
-  process.kill(lock.pid, "SIGTERM");
+  let client;
+  try {
+    ({ client } = await EngineClient.connect(lock.port, lock.token, {}, "integration teardown"));
+  } catch (e) {
+    if (e?.code === "ECONNREFUSED") return null;
+    throw e;
+  }
+  try {
+    await client.call("engine.stop", {});
+  } catch (e) {
+    console.error(`engine.stop was refused (${e?.message ?? e}); ending the engine by signal`);
+    process.kill(lock.pid, "SIGTERM");
+  } finally {
+    client.close();
+  }
   for (let i = 0; i < 100 && readLock(dir); i++) await new Promise((r) => setTimeout(r, 100));
   return lock.pid;
 }
@@ -295,9 +315,11 @@ async function makeProject() {
   fs.appendFileSync(path.join(folder, chapter), "A sentence that cites [@smith2020, p. 3] and [@nobody2019].\n");
   const recorded = await client.call("manuscript.record", { projectId: project.id });
   if (!recorded.adopted) throw new Error("the setup's writing was not taken in");
+  // Stopped through its door, as a client stops it: a signal on Windows would leave its lock behind.
+  const exited = new Promise((r) => child.once("exit", r));
+  await client.call("engine.stop", {});
   client.close();
-  child.kill("SIGTERM");
-  await new Promise((r) => child.once("exit", r));
+  await exited;
   return { folder, projectId: project.id, chapter };
 }
 
