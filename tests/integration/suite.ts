@@ -419,20 +419,81 @@ test("a page that reports an origin that is not a webview's is refused, and the 
   assert.equal(after.port, before.port);
 });
 
-test("the panel may not open a file outside Scholay's folders, nor a program inside them", async () => {
+test("a host request the engine sent and waits on is carried out once, with the engine's params, not the page's", async () => {
+  // A connection of the test's own stands for a page: it answers `open`, and hands the request it answers to the
+  // extension's bridge, as the panel's script does, with params of its own choosing. The extension checks the request
+  // with host.pending over its own connection, then opens the path the engine gave.
+  const build = (await client.call<{ builds: { id: string; status: string; outputs: { path: string }[] }[] }>("outputs.builds", { projectId, limit: 20 })).builds.find(
+    (b) => b.status === "candidate" && b.outputs.some((o) => o.path.endsWith(".pdf")),
+  );
+  assert.ok(build, "a PDF build from the tests before");
+  const output = build.outputs.find((o) => o.path.endsWith(".pdf"))!.path;
+  const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
   const host = (api.panel as any).host.bind(api.panel);
-  const request = (name: string) => ({ id: "engine-99", name, connection: "c-test" });
-  await assert.rejects(host("open", { path: "/etc/hosts" }, request("open")), /only files in Scholay/);
-  const script = path.join(root, "run.command");
-  fs.writeFileSync(script, "#!/bin/sh\necho ran\n", { mode: 0o755 });
+  const seen: { first?: unknown; second?: string; pending?: any[] } = {};
+  let page: { connection: string; key: string } = { connection: "", key: "" };
+  const asker = await EngineClient.connect(
+    lock.port,
+    lock.token,
+    {
+      open: async (_params: unknown, request: { id: string | number; name: string }) => {
+        seen.pending = await client.call<any[]>("host.pending", { connection: page.connection, key: page.key });
+        const forwarded = { id: request.id, name: "open", connection: page.connection, key: page.key };
+        seen.first = await host("open", { path: "/etc/hosts" }, forwarded);
+        seen.second = await host("open", { path: "/etc/hosts" }, forwarded).then(
+          () => "carried out twice",
+          (e: Error) => e.message,
+        );
+        return true;
+      },
+    },
+    "a page's stand-in",
+  );
+  page = { connection: asker.connection, key: asker.key };
+  const realOpen = api.opener.open;
+  const opened: string[] = [];
+  api.opener.open = async (f: string) => void opened.push(f);
   try {
-    await assert.rejects(host("open", { path: script }, request("open")), /folder or a program/);
+    await asker.client.call("outputs.open", { projectId, buildId: build.id, path: output });
   } finally {
-    fs.rmSync(script, { force: true });
+    api.opener.open = realOpen;
+    asker.client.close();
   }
-  await assert.rejects(host("open", { path: chapterFile }, { id: null, name: "open", connection: "c-test" }), /which request/);
-  await assert.rejects(host("openVault", { path: root }, request("openVault")), /Obsidian/);
-  assert.equal(api.opener.asked.filter((a) => a.path === "/etc/hosts" || a.path.endsWith("run.command")).length, 0);
+  assert.equal(seen.pending?.length, 1, JSON.stringify(seen.pending));
+  assert.equal(seen.pending![0].name, "open");
+  assert.equal(seen.first, true);
+  assert.equal(opened.length, 1, "opened once");
+  assert.notEqual(opened[0], "/etc/hosts", "the page's path is not taken");
+  assert.equal(opened[0], seen.pending![0].params.path, "the path the engine sent is opened");
+  assert.ok(opened[0].endsWith(".pdf") && fs.existsSync(opened[0]), opened[0]);
+  assert.match(seen.second ?? "", /carried out already/);
+});
+
+test("a forged host request is refused before any dialog or opening: a made-up id, a wrong key, another name, no key", async () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
+  const host = (api.panel as any).host.bind(api.panel);
+  const other = await EngineClient.connect(lock.port, lock.token, { open: async () => true, confirm: async () => true }, "a forger's connection");
+  const before = api.opener.asked.length;
+  const traced = api.panel.trace.filter((x) => x.startsWith("host ")).length;
+  try {
+    const mine = { connection: other.connection, key: other.key };
+    // Nothing waits on that connection: an id the engine's numbering would give is still refused.
+    await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", ...mine }), /not waiting/);
+    await assert.rejects(host("confirm", { message: "Delete everything?" }, { id: "engine-2", name: "confirm", ...mine }), /not waiting/);
+    // A wrong key, and a connection that is not the one the key belongs to, are refused by the engine alike.
+    await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", connection: other.connection, key: "x".repeat(32) }), /did not confirm/);
+    const panelConn = (await client.call<{ id: string; name: string; closedAt?: number }[]>("engine.connections")).find((c) => c.name === "panel (VS Code)" && !c.closedAt);
+    if (panelConn) await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", connection: panelConn.id, key: other.key }), /did not confirm/);
+    // A request that names no key, or no id, is not checked at all.
+    await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", connection: other.connection }), /which request/);
+    await assert.rejects(host("open", { path: chapterFile }, { id: null, name: "open", ...mine }), /which request/);
+    await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "reveal", ...mine }), /which request/);
+    await assert.rejects(host("openVault", { path: root }, { id: "engine-1", name: "openVault", ...mine }), /not waiting/);
+  } finally {
+    other.client.close();
+  }
+  assert.equal(api.opener.asked.length, before, "nothing was opened or revealed");
+  assert.equal(api.panel.trace.filter((x) => x.startsWith("host ")).length, traced, "no dialog was shown");
 });
 
 test("closing the panel closes the door the extension opened", async () => {

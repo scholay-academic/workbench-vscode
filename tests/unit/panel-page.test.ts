@@ -1,10 +1,10 @@
 /**
- * The webview's page and the checks on what the panel's page sends (src/panel-page.ts), in plain Node. The page itself
+ * The webview's page and the check of the origin the panel's page reports (src/panel-page.ts), in plain Node. The page itself
  * is made by the panel's own `webviewHtml` from vendor/panel; nothing stands in for it.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inside, isProgram, panelHtml, panelRoute, resourceSource, webviewOrigin } from "../../src/panel-page";
+import { panelHtml, panelRoute, resourceSource, webviewOrigin } from "../../src/panel-page";
 
 const page = (route = panelRoute("library", "p-1")) =>
   panelHtml({ base: "https://file+.vscode-resource.vscode-cdn.net/ext/vendor/panel/dist/webview/", cspSource: "'self' https://*.vscode-cdn.net", nonce: "abcdefghijklmnopqrstuvwx", port: 41234, lang: "zh", route });
@@ -35,15 +35,6 @@ test("only a webview's origin is taken for the door", () => {
   assert.ok(webviewOrigin.test("vscode-webview://0a1b2c3d-4e5f"));
   for (const o of ["http://127.0.0.1:3000", "https://example.com", "vscode-webview://abc/path", "vscode-webview://abc vscode-webview://def", "vscode-webview://ABC", " vscode-webview://abc"])
     assert.ok(!webviewOrigin.test(o), o);
-});
-
-test("a path inside a root, and a program by its extension", () => {
-  assert.ok(inside("/data/x/y.pdf", "/data"));
-  assert.ok(inside("/data", "/data"));
-  assert.ok(!inside("/data2/y.pdf", "/data"));
-  assert.ok(!inside("/data/../etc/passwd", "/data"));
-  for (const f of ["/a/Run.command", "/a/x.APP", "/a/s.sh", "/a/i.webloc"]) assert.ok(isProgram(f), f);
-  for (const f of ["/a/thesis.pdf", "/a/thesis.docx", "/a/index.html"]) assert.ok(!isProgram(f), f);
 });
 
 test("VS Code's cspSource (more than one source) gives the one the panel's files are under", () => {

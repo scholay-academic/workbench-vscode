@@ -1,8 +1,7 @@
 /**
- * The webview's page and the checks on what the panel's page sends, with no `vscode` import, so they are tested in
+ * The webview's page and the check of the origin the panel's page reports, with no `vscode` import, so they are tested in
  * plain Node (tests/unit/panel-page.test.ts). The panel itself is `@scholay-workbench/panel`; `panel.ts` shows it.
  */
-import path from "node:path";
 import { webviewHtml } from "@scholay-workbench/panel/webview-html";
 
 /** The pages the commands open; any other page of the panel is reached from its own side bar. */
@@ -10,11 +9,6 @@ export type PanelPage = "project" | "library" | "citations" | "output" | "assist
 
 /** The page's origin as VS Code gives a webview: anything else is never added to the door. */
 export const webviewOrigin = /^vscode-webview:\/\/[a-z0-9-]+$/;
-
-/** Extensions of files that run as programs when opened with the system's application. */
-const programs = new Set(
-  [".app", ".command", ".tool", ".sh", ".bash", ".zsh", ".csh", ".fish", ".terminal", ".workflow", ".action", ".scpt", ".scptd", ".applescript", ".pkg", ".mpkg", ".dmg", ".jar", ".exe", ".msi", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".js", ".mjs", ".cjs", ".py", ".pl", ".rb", ".php", ".desktop", ".appimage", ".run", ".bin", ".webloc", ".inetloc", ".url", ".fileloc", ".lnk", ".scr", ".reg"],
-);
 
 /** The page's route after `#`, as the panel reads it (`#/<page>?project=<id>`); nothing secret. */
 export function panelRoute(page: PanelPage, projectId: string | null) {
@@ -73,10 +67,3 @@ export function panelHtml(o: { base: string; cspSource: string; nonce: string; p
   if (at < 0) throw new Error("the panel's page is not as expected");
   return page.slice(0, at) + script + page.slice(at);
 }
-
-export const inside = (file: string, root: string) => {
-  const rel = path.relative(root, file);
-  return rel === "" || (!!rel && !rel.startsWith("..") && !path.isAbsolute(rel));
-};
-/** Whether a file would run as a program if opened with the system's application, by its extension. */
-export const isProgram = (file: string) => programs.has(path.extname(file).toLowerCase());

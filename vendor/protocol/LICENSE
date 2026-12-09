@@ -1,6 +1,7 @@
-This folder is @scholay-workbench/protocol 1.0.0, built from packages/protocol of
-https://github.com/scholay-workbench/workbench at b0dcd806f0dc6a24a418c7c6dd898f4b6216a078
-by scripts/sync-protocol.mjs. It is that repository's work, under its licence:
+This folder is @scholay-workbench/protocol 1.1.0, built from packages/protocol of the public
+https://github.com/scholay-workbench/workbench tree as exported for publication, before any commit of that
+repository held protocol 1.1.0, so no commit is named. It was built as scripts/sync-protocol.mjs builds it; run
+that script against the public checkout once the tree is pushed. It is that repository's work, under its licence:
 
 MIT License
 

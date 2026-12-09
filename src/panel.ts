@@ -11,11 +11,9 @@
  *   per page the extension set.
  * - `host/<name>`: the engine's host requests to the panel's connection, answered with VS Code's own dialogs.
  *
- * The engine has no operation yet that tells a host which host requests wait on a connection, so the extension
- * cannot check that a `host/<name>` message answers a request the engine really sent (embedding.md, "What the host
- * should check"). Until it can, `open` and `reveal` from the panel are refused outside the data folder, the library
- * folder and the projects' folders, and `open` is refused for a folder and for a file that is a program; `openVault`
- * is refused. The dialogs (pick files, pick a save path, confirm) are the person's to answer.
+ * Before the extension shows a dialog or opens anything for the panel, it asks the engine whether that host request
+ * waits on the panel's connection (`host.pending`, over the extension's own door-1 connection, with the connection
+ * and the key the page passes), and carries out the engine's params, never the page's. `openVault` is refused.
  *
  * The panel's page holds no rule and neither does this: every decision is the engine's.
  */
@@ -28,7 +26,7 @@ import type { EngineLink } from "./engine-link";
 import type { CurrentProject } from "./project";
 import { hostFunctions, opener } from "./host";
 import { locale, t, tError } from "./i18n";
-import { inside, isProgram, panelHtml, panelRoute, webviewOrigin, type PanelPage } from "./panel-page";
+import { panelHtml, panelRoute, webviewOrigin, type PanelPage } from "./panel-page";
 
 export type { PanelPage };
 
@@ -37,20 +35,14 @@ const tag = "panel/1";
 const hostNames = ["pickFiles", "pickSavePath", "confirm", "open", "reveal", "openVault"] as const;
 
 
+/** A host request the engine says waits on a connection (`host.pending`). */
+type Pending = { id: string; name: string; params: Record<string, unknown>; connection: string; sentAt: number };
 type ServedState = { listening: boolean; url?: string; port?: number; origins?: string[] };
 type ServeFile = { pid: number; port: number; url: string; token: string; startedAt: number };
 /** What the extension keeps (globalState) of the door it opened: which door it is, and the webview origin it added. */
 type Kept = { dataDir: string; pid?: number; startedAt?: number; origin?: string };
 
 const keptKey = "scholay.panel.door";
-
-const real = (p: string) => {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return null;
-  }
-};
 
 export class PanelView implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
@@ -59,6 +51,8 @@ export class PanelView implements vscode.Disposable {
   /** The page set last: whether it may restart the door once, and whether it has. A page set after a restart may not. */
   private load = { n: 0, mayRestart: true, restarted: false };
   private readonly dialogs: HostHandlers = hostFunctions();
+  /** The host requests carried out, by connection and id, kept until the engine no longer lists them. */
+  private readonly carried = new Set<string>();
   private subs: vscode.Disposable[] = [];
   /** What happened, newest last: read by the integration tests and nothing else. */
   readonly trace: string[] = [];
@@ -246,56 +240,51 @@ export class PanelView implements vscode.Disposable {
     return { rpc: `ws://127.0.0.1:${file.port}/rpc`, http: `http://127.0.0.1:${file.port}/`, token: file.token };
   }
 
-  /** The folders a path the panel asks to open or reveal must lie in: the data folder, the library's and the projects'. */
-  private async allowedRoots() {
-    const info = await this.link.call<{ dataDir: string; libraryRoot: string }>("engine.info");
-    const projects = await this.link.call<{ root: string }[]>("projects.list");
-    const roots = [this.link.dataDir, info.dataDir, info.libraryRoot, ...projects.map((p) => p.root)];
-    return [...new Set(roots.filter(Boolean).map((r) => real(r)).filter((r): r is string => !!r))];
-  }
-
-  private async checkedPath(p: unknown, forOpen: boolean) {
-    const given = (p as { path?: unknown } | undefined)?.path;
-    if (typeof given !== "string" || !path.isAbsolute(given)) throw new Error(t("The panel did not name a file"));
-    const file = real(given);
-    if (!file) throw new Error(t("The file is not there: {path}", { path: given }));
-    const roots = await this.allowedRoots();
-    if (!roots.some((r) => inside(file, r))) throw new Error(t("The panel may open only files in Scholay's data folder, the library or a project: {path}", { path: given }));
-    if (forOpen) {
-      const st = fs.statSync(file);
-      if (!st.isFile() || isProgram(file) || (process.platform !== "win32" && (st.mode & 0o111) !== 0))
-        throw new Error(t("The panel may not open a folder or a program: {path}", { path: given }));
-    }
-    return file;
-  }
-
-  /** One of the engine's host requests, carried from the panel. */
-  private async host(name: string, params: unknown, request: unknown) {
+  /**
+   * One of the engine's host requests, carried from the panel. The page's word is taken for nothing but which request
+   * it answers (`request`: `{ id, name, connection, key }`). The extension asks the engine over its own connection
+   * (`host.pending` with the page's connection and key) which host requests wait there, and carries the call out only
+   * when one with that id and name waits, only once, and with the params the engine gave, never the page's: for
+   * `open` and `reveal` the path the engine checked. Anything else is refused, and the engine then refuses the
+   * operation that asked.
+   */
+  private async host(name: string, _pageParams: unknown, request: unknown) {
     if (!(hostNames as readonly string[]).includes(name)) throw new Error(t("The panel asked for something the extension does not give: {what}", { what: name }));
-    const r = request as { id?: unknown; name?: unknown; connection?: unknown } | undefined;
-    if (!r || r.name !== name || r.id === null || r.id === undefined || typeof r.connection !== "string" || !r.connection)
+    const r = request as { id?: unknown; name?: unknown; connection?: unknown; key?: unknown } | undefined;
+    if (!r || r.name !== name || typeof r.id !== "string" || !r.id || typeof r.connection !== "string" || !r.connection || typeof r.key !== "string" || !r.key)
       throw new Error(t("The panel did not say which request of the engine's this answers"));
+    let waiting: Pending[];
+    try {
+      waiting = await this.link.call<Pending[]>("host.pending", { connection: r.connection, key: r.key });
+    } catch (e) {
+      throw new Error(t("The engine did not confirm that it asked the panel for this: {reason}", { reason: tError(e) }));
+    }
+    const keyOf = (w: { connection: string; id: string }) => `${w.connection}\n${w.id}`;
+    // An id the engine no longer lists on this connection was answered or ended: it is forgotten.
+    const listed = new Set(waiting.map(keyOf));
+    for (const k of this.carried) if (k.startsWith(`${r.connection}\n`) && !listed.has(k)) this.carried.delete(k);
+    const match = waiting.find((w) => w.id === r.id && w.name === name && w.connection === r.connection);
+    if (!match) throw new Error(t("The engine is not waiting on the panel for this request: {id}", { id: r.id }));
+    if (this.carried.has(keyOf(match))) throw new Error(t("This request of the engine's was carried out already: {id}", { id: r.id }));
+    this.carried.add(keyOf(match));
+    const params = match.params;
     this.trace.push(`host ${name}`);
     switch (name) {
       case "pickFiles":
-        return this.dialogs.pickFiles!((params ?? {}) as never);
+        return this.dialogs.pickFiles!(params as never, { id: match.id, name });
       case "pickSavePath":
-        return this.dialogs.pickSavePath!((params ?? {}) as never);
+        return this.dialogs.pickSavePath!(params as never, { id: match.id, name });
       case "confirm": {
-        const c = (params ?? {}) as { message?: unknown };
-        if (typeof c.message !== "string") throw new Error(t("The panel did not give the question"));
-        return this.dialogs.confirm!(c as never);
+        if (typeof params.message !== "string") throw new Error(t("The panel did not give the question"));
+        return this.dialogs.confirm!(params as never, { id: match.id, name });
       }
-      case "open": {
-        const file = await this.checkedPath(params, true);
-        opener.asked.push({ fn: "open", path: file });
-        await opener.open(file);
-        return true;
-      }
+      case "open":
       case "reveal": {
-        const file = await this.checkedPath(params, false);
-        opener.asked.push({ fn: "reveal", path: file });
-        await opener.reveal(file);
+        // The path the engine checked (every link followed, no program); opened as it is, never one the page names.
+        const file = params.path;
+        if (typeof file !== "string" || !path.isAbsolute(file)) throw new Error(t("The panel did not name a file"));
+        opener.asked.push({ fn: name, path: file });
+        await (name === "open" ? opener.open(file) : opener.reveal(file));
         return true;
       }
       default:

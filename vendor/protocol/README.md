@@ -31,6 +31,11 @@ The protocol's version is `PROTOCOL_VERSION` in `version.ts`, exported from the 
 
 The package's version is the protocol's: `package.json` here and `PROTOCOL_VERSION` are the same number, and a test holds them together. A change to the client alone, with nothing changed on the wire, raises the patch number of both.
 
+| Version | What it added |
+| --- | --- |
+| 1.1.0 | `initialize`'s `key`; `host.pending`; an answer to a host request the engine did not send on that connection refused with a null-id error; `open` and `reveal` refused for a program; `manuscript.write`; a handler's second argument, the request it answers |
+| 1.0.0 | the first stated version |
+
 ## Doors
 
 The engine is one process per data folder. A shell reaches it through one of two doors; both carry the same messages to the same dispatcher.
@@ -69,7 +74,9 @@ The first request on a connection.
   "params": { "token": "<door 1 only>", "client": { "name": "my panel" }, "host": ["confirm", "reveal"] } }
 ```
 
-`host` lists the host functions this client answers. The result is `{ engine, protocol, host, connection }`: what the engine says of itself (`engine.info`), the version of the protocol it speaks, the host functions it took, and the id it recorded this connection under. Every connection that opens is recorded (`engine.connections`) with the name it gave, and the other clients hear of it (`engine/connected`).
+`host` lists the host functions this client answers. The result is `{ engine, protocol, host, connection, key }`: what the engine says of itself (`engine.info`), the version of the protocol it speaks, the host functions it took, the id it recorded this connection under, and the connection's key (since 1.1). Every connection that opens is recorded (`engine.connections`) with the name it gave, and the other clients hear of it (`engine/connected`).
+
+The key is told to this connection alone and is never listed: it proves to the engine that whoever gives it may see the host requests waiting on this connection (`host.pending`, below). A client gives it only to a host it trusts to answer for it, such as the process that showed its page.
 
 ### Methods
 
@@ -89,6 +96,23 @@ When an operation needs the interface, the engine sends a request to the client 
 | `openVault` | `{ path }` | `true` once the folder is opened as an Obsidian vault |
 
 A host function that fails answers with an error; the engine then refuses the operation with `unavailable`.
+
+Each host request has an id the engine gave it on that connection (`engine-1`, `engine-2`, …; predictable, so not a secret). The engine takes an answer only from the connection it sent the request on, and only once. An answer to an id it did not send there, or already had answered, settles nothing and is refused with an error whose `id` is `null` (`code` -32600, `data.code` `refused`, `data.detail.id` the id given), so a client never takes the refusal for the answer to a call of its own. `EngineConnection` hands each handler the request it answers as a second argument, `{ id, name }`.
+
+**Which requests wait (`host.pending`, since 1.1).** A host that carries out host requests for a page it shows (a desktop application's main process, an editor extension's webview) must not take the page's word that the engine asked: any script in the page can call the host's bridge. The operation `host.pending` lists the host requests the engine sent on a connection and that have not been answered, oldest first: `[{ id, name, params, connection, sentAt }]`.
+
+- `{}`: the calling connection's own.
+- `{ connection, key }`: the connection with that id, when `key` is the one the engine gave it in `initialize`. A wrong key and an unknown connection are refused alike (`refused`), so the answer says nothing of other connections. A key without a connection is `invalid_input`.
+
+A bridge checks a call from the page so: the page passes the request it answers (`{ id, name, connection }`) and its connection's key; the host asks `host.pending` over its own connection with that connection and key; it carries the call out only when one waiting request has that id and name, with **the params `host.pending` gave, never the page's**, and only once (it keeps the ids it carried out until the engine stops listing them). The page's word on which connection is its own is still the page's: a script that opened a connection of its own can pass that connection and key, but then every request it can show is one the engine really sent, for an operation the engine ran and checked. `host.pending` is never given to an agent (policy `never`); over the served door's HTTP calls it answers for another connection only with that connection's key.
+
+**No program is opened or shown.** Before the engine sends `open` or `reveal`, whichever operation asks for it (`library.open`, `outputs.open`, `outputs.reveal`, `candidates.open`, `candidates.reveal`, `deliveries.export`, `outside.reveal`), it refuses a target that would run something when the system opens it (`refused`, with `data` `{ path, function, kind, name, extension? }`): on macOS a bundle or file such as `.app`, `.command`, `.tool`, `.terminal`, `.workflow`, `.pkg`, `.dmg` or a shell script; on Windows `.exe`, `.bat`, `.cmd`, `.com`, `.ps1`, `.vbs`, `.js`, `.lnk`, `.msi`, `.scr` and the like; on Linux `.desktop`, `.sh` and the like; and on macOS and Linux any plain file with an execute bit. The name is compared case-insensitively, both as the operation gave it and after every link is followed. The rule is `packages/core/program-files.ts`; the one place it is applied is the catalogue's wrapping of every operation's host (`packages/engine/kernel/open-guard.ts`). A person who means to run such a file opens it themselves in the system's file manager; that is not the engine's business. A host may refuse more; it never needs to refuse less.
+
+### A chapter written by the person (`manuscript.write`, since 1.1)
+
+A shell with an editor of its own (the panel in a browser, the desktop application) saves the person's writing of one chapter with `manuscript.write`: `{ projectId, path, version, text, title? }`, where `version` is the digest of the chapter as the editor opened it (`manuscript.chapter`'s or `manuscript.overview`'s `version`) and `text` the whole chapter now. The engine first takes in what the person wrote elsewhere since the last version (a fixed point, as `manuscript.record`), then writes through its journal with a digest-checked write and records one version marked as the person's own writing: `source: manual`, `acceptedVia: hand`, as writing found in the vault is (`acceptedVia: hand`, `source: outside`), never as an accepted proposal. It answers `{ path, changeId, version, written }`: the version the chapter is now, and `written: false` with no record when the text is the chapter's already.
+
+It is refused, and nothing is written, when the chapter is no longer the version the editor started from (`conflict`, `data.detail` `{ path, version }` with the version it is now), when a proposal waits on that chapter (`refused`, `data.detail.changes` the proposals' ids), when a job holds the project (`refused`), while a change is held at the gate (`refused`), and for a path that is not a chapter of the manuscript (`not_found`). A write interrupted after it began is rolled back and leaves no record (`conflict`). It is a person's operation: an agent may not call it (policy `never`).
 
 ### Events
 

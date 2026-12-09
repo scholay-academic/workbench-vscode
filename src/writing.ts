@@ -7,6 +7,13 @@
  * Only a save the person makes (Save, Save All) is followed by a fixed point. A save made by VS Code's auto save
  * (after a delay, on a change of focus or window) is not: each pause in typing would otherwise be a version. What it
  * wrote is taken in at the person's next save of their own, by *Record a version now*, or when the project next opens.
+ *
+ * Why `manuscript.record` and not `manuscript.write`: both record the person's own writing (`acceptedVia: hand`).
+ * `manuscript.write` is for a shell whose editor holds the text and hands it to the engine to write, against the
+ * version it opened. Here VS Code writes the chapter file itself, as a person's editor does in the vault, so the
+ * writing is already in the folder when the extension hears of the save; `manuscript.write` would first take it in
+ * by the same fixed point and then find nothing left to write. The fixed point is the operation that records it, and
+ * it also holds a save made during a job or to a protected file for the person to decide, where a write is refused.
  */
 import * as vscode from "vscode";
 import type { EngineLink } from "./engine-link";
