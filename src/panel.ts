@@ -51,7 +51,11 @@ export class PanelView implements vscode.Disposable {
   /** The page set last: whether it may restart the door once, and whether it has. A page set after a restart may not. */
   private load = { n: 0, mayRestart: true, restarted: false };
   private readonly dialogs: HostHandlers = hostFunctions();
-  /** The host requests carried out, by connection and id, kept until the engine no longer lists them. */
+  /**
+   * The host requests carried out, by connection and id, kept until the engine no longer lists them on that
+   * connection, and dropped when the page is set again or the panel is closed: the page's connection then ends, and
+   * the engine ends what waited on it.
+   */
   private readonly carried = new Set<string>();
   private subs: vscode.Disposable[] = [];
   /** What happened, newest last: read by the integration tests and nothing else. */
@@ -166,6 +170,7 @@ export class PanelView implements vscode.Disposable {
     const state = await this.ensureDoor();
     this.port = state.port!;
     this.load = { n: this.load.n + 1, mayRestart, restarted: false };
+    this.carried.clear();
     panel.webview.html = panelHtml({
       base: panel.webview.asWebviewUri(this.root).toString() + "/",
       cspSource: panel.webview.cspSource,
@@ -181,6 +186,7 @@ export class PanelView implements vscode.Disposable {
   private async closed(panel: vscode.WebviewPanel) {
     if (this.panel !== panel) return;
     this.panel = null;
+    this.carried.clear();
     if (!this.link.connected || !this.ours()) return;
     try {
       await this.link.call("engine.serveStop");
@@ -280,7 +286,9 @@ export class PanelView implements vscode.Disposable {
       }
       case "open":
       case "reveal": {
-        // The path the engine checked (every link followed, no program); opened as it is, never one the page names.
+        // The path the engine sent: what its open guard resolved (links followed) and found not to be a program
+        // (the engine's core/program-files.ts). Opened as it is, never one the page names. A file changed there
+        // after the engine's check is not checked again here: the shell holds no rule.
         const file = params.path;
         if (typeof file !== "string" || !path.isAbsolute(file)) throw new Error(t("The panel did not name a file"));
         opener.asked.push({ fn: name, path: file });

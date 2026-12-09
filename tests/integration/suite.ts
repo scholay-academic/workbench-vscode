@@ -430,7 +430,7 @@ test("a host request the engine sent and waits on is carried out once, with the 
   const output = build.outputs.find((o) => o.path.endsWith(".pdf"))!.path;
   const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
   const host = (api.panel as any).host.bind(api.panel);
-  const seen: { first?: unknown; second?: string; pending?: any[] } = {};
+  const seen: { first?: unknown; second?: string; renamed?: string; pending?: any[] } = {};
   let page: { connection: string; key: string } = { connection: "", key: "" };
   const asker = await EngineClient.connect(
     lock.port,
@@ -439,6 +439,11 @@ test("a host request the engine sent and waits on is carried out once, with the 
       open: async (_params: unknown, request: { id: string | number; name: string }) => {
         seen.pending = await client.call<any[]>("host.pending", { connection: page.connection, key: page.key });
         const forwarded = { id: request.id, name: "open", connection: page.connection, key: page.key };
+        // The id and key are genuine, but the page calls it a `reveal`: the engine lists it as an `open`, so no match.
+        seen.renamed = await host("reveal", { path: "/etc" }, { ...forwarded, name: "reveal" }).then(
+          () => "carried out as a reveal",
+          (e: Error) => e.message,
+        );
         seen.first = await host("open", { path: "/etc/hosts" }, forwarded);
         seen.second = await host("open", { path: "/etc/hosts" }, forwarded).then(
           () => "carried out twice",
@@ -467,6 +472,74 @@ test("a host request the engine sent and waits on is carried out once, with the 
   assert.equal(opened[0], seen.pending![0].params.path, "the path the engine sent is opened");
   assert.ok(opened[0].endsWith(".pdf") && fs.existsSync(opened[0]), opened[0]);
   assert.match(seen.second ?? "", /carried out already/);
+  assert.match(seen.renamed ?? "", /not waiting/, "a genuine open passed off as a reveal is refused at the engine's list");
+  assert.ok(!api.opener.asked.some((a) => a.fn === "reveal" && a.path === "/etc"));
+});
+
+test("an output that would run a program is refused by the engine: no host request waits, nothing reaches VS Code's opener", async () => {
+  // What an assistant can write: a build record of the project naming outputs, and the files themselves. Here, in the
+  // build's candidates folder: a .command and a Python script, a plain file with the execute bit, and a link named
+  // .pdf that leads to the .command. Each is opened from a page's stand-in through outputs.open.
+  const pdfBuild = (await client.call<{ builds: any[] }>("outputs.builds", { projectId, limit: 20 })).builds.find(
+    (b) => b.status === "candidate" && b.outputRoot === "data" && b.outputs.some((o: { path: string }) => o.path.endsWith(".pdf")),
+  );
+  assert.ok(pdfBuild, "a build kept in the engine's data folder, from the tests before");
+  const recordDir = path.join(root, ".scholay", "builds");
+  const id = `${pdfBuild.id}-planted`;
+  const dir = path.join(data, "candidates", projectId, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "run.command"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "analysis.py"), "print('a script')\n");
+  fs.writeFileSync(path.join(dir, "plot"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  fs.symlinkSync("run.command", path.join(dir, "figure.pdf"));
+  const names = ["run.command", "analysis.py", "plot", "figure.pdf"];
+  const template = pdfBuild.outputs[0];
+  const record = { ...pdfBuild, id, createdAt: 1, purpose: undefined, purposeName: undefined, outputs: names.map((n) => ({ ...template, path: n, format: undefined })) };
+  fs.writeFileSync(path.join(recordDir, `${id}.json`), JSON.stringify(record));
+  const lock = JSON.parse(fs.readFileSync(path.join(data, "engine.lock"), "utf8"));
+  const host = (api.panel as any).host.bind(api.panel);
+  let asked = 0;
+  const pendingSeen: number[] = [];
+  let page: { connection: string; key: string } = { connection: "", key: "" };
+  const stand = await EngineClient.connect(
+    lock.port,
+    lock.token,
+    {
+      open: async (_p: unknown, request: { id: string | number }) => {
+        asked++;
+        // Were one sent, the page would hand it on; the extension would carry it out only if the engine listed it.
+        return host("open", {}, { id: request.id, name: "open", ...page });
+      },
+    },
+    "a page's stand-in",
+  );
+  page = { connection: stand.connection, key: stand.key };
+  const before = api.opener.asked.length;
+  const traced = api.panel.trace.filter((x) => x.startsWith("host ")).length;
+  const realOpen = api.opener.open;
+  api.opener.open = async () => undefined;
+  const refusals: string[] = [];
+  try {
+    for (const n of names) {
+      const e = await stand.client.call("outputs.open", { projectId, buildId: id, path: n }).then(
+        () => null,
+        (err: Error) => err,
+      );
+      assert.ok(e, `${n} was opened`);
+      assert.match(e.message, /does not open or show/, `${n}: ${e.message}`);
+      refusals.push(`${n}: ${(e as any).data?.kind ?? (e as any).code ?? "refused"}`);
+      pendingSeen.push((await client.call<any[]>("host.pending", { connection: page.connection, key: page.key })).length);
+    }
+  } finally {
+    api.opener.open = realOpen;
+    stand.client.close();
+    fs.rmSync(path.join(recordDir, `${id}.json`), { force: true });
+  }
+  console.log(`    ${refusals.join("; ")}`);
+  assert.equal(asked, 0, "the engine sent no open to the page");
+  assert.deepEqual(pendingSeen, names.map(() => 0), "no host request waited");
+  assert.equal(api.opener.asked.length, before, "nothing reached VS Code's opener");
+  assert.equal(api.panel.trace.filter((x) => x.startsWith("host ")).length, traced);
 });
 
 test("a forged host request is refused before any dialog or opening: a made-up id, a wrong key, another name, no key", async () => {
@@ -482,8 +555,10 @@ test("a forged host request is refused before any dialog or opening: a made-up i
     await assert.rejects(host("confirm", { message: "Delete everything?" }, { id: "engine-2", name: "confirm", ...mine }), /not waiting/);
     // A wrong key, and a connection that is not the one the key belongs to, are refused by the engine alike.
     await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", connection: other.connection, key: "x".repeat(32) }), /did not confirm/);
-    const panelConn = (await client.call<{ id: string; name: string; closedAt?: number }[]>("engine.connections")).find((c) => c.name === "panel (VS Code)" && !c.closedAt);
-    if (panelConn) await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", connection: panelConn.id, key: other.key }), /did not confirm/);
+    // The panel's own connection, open since the panel test: another connection's key is refused for it.
+    const panelConn = (await panelConnections())[0];
+    assert.ok(panelConn, "the panel's connection is open, so a key given for another connection is tested against it");
+    await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", connection: panelConn.id, key: other.key }), /did not confirm/);
     // A request that names no key, or no id, is not checked at all.
     await assert.rejects(host("open", { path: chapterFile }, { id: "engine-1", name: "open", connection: other.connection }), /which request/);
     await assert.rejects(host("open", { path: chapterFile }, { id: null, name: "open", ...mine }), /which request/);
