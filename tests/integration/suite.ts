@@ -795,7 +795,9 @@ test("closing the panel closes the door the extension opened", async () => {
   assert.ok(before.listening);
   const panel = (api.panel as any).panel as vscode.WebviewPanel;
   panel.dispose();
-  await until("the door to close", async () => !(await servedState()).listening);
+  await until("the door to close", async () => !(await servedState()).listening).catch((e) => {
+    throw new Error(`${e.message}; the panel's trace: ${api.panel.trace.join(" | ")}`);
+  });
   await until("the panel's connection to end", async () => (await panelConnections()).length === 0);
 });
 
