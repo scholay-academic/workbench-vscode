@@ -325,11 +325,12 @@ test("the missing key is fixed in the editor; the save is a version and the prob
   const doc = await vscode.workspace.openTextDocument(chapterUri);
   // The tests before changed the chapter on disk through the engine: the editor is edited once it holds that text, or
   // VS Code refuses the save ("File Modified Since"), as it would for a person typing into a stale buffer.
-  await until("the editor to hold the chapter as it is on disk", () => doc.getText() === fs.readFileSync(chapterFile, "utf8"));
   const editor = await vscode.window.showTextDocument(doc);
-  // Read again from disk (nothing unsaved is lost: the buffer holds what the disk holds), so the save's check of the
-  // file's time is against the file as it is now.
-  if (!doc.isDirty) await vscode.commands.executeCommand("workbench.action.files.revert");
+  // Read again from disk, so the save's check of the file's time is against the file as it is now: VS Code's watcher
+  // was seen on a macOS runner not to bring the buffer up to date at all. Nothing unsaved is lost: it is not dirty.
+  assert.ok(!doc.isDirty, "nothing unsaved in the chapter's editor");
+  await vscode.commands.executeCommand("workbench.action.files.revert");
+  await until("the editor to hold the chapter as it is on disk", () => doc.getText() === fs.readFileSync(chapterFile, "utf8"));
   const at = doc.getText().indexOf("[@nobody2019]");
   await editor.edit((e) => e.replace(new vscode.Range(doc.positionAt(at), doc.positionAt(at + "[@nobody2019]".length)), "[@doe2021, p. 7]"));
   const recorded = new Promise((resolve) => {
@@ -452,6 +453,11 @@ test("a host request from the panel's connection is answered with VS Code's own 
   const realOpen = api.opener.open;
   api.opener.open = async () => undefined;
   let done: any;
+  // The panel's own navigation is shown only when its view is wider than 720 pixels (narrower, it folds into a
+  // menu). On a small screen (Windows runners have 1024 by 768) the side bars leave the webview less than that, so
+  // they are closed first, as a person on a small screen would close them.
+  for (const command of ["workbench.action.closeSidebar", "workbench.action.closePanel", "workbench.action.closeAuxiliaryBar"])
+    await vscode.commands.executeCommand(command).then(undefined, () => undefined);
   try {
     fs.writeFileSync(path.join(signals, "panel-ready.json"), JSON.stringify({ file, out: process.env.SCHOLAY_TEST_OUT }));
     done = await until("the driver to finish in the webview", () => {
