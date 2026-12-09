@@ -27,8 +27,12 @@ after(async () => {
     process.kill(lock.pid, "SIGTERM");
     for (let i = 0; i < 50 && readLock(data); i++) await new Promise((r) => setTimeout(r, 100));
   }
-  // Windows may hold a file of a stopped engine's for a moment longer.
-  fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  // Windows may hold a file of a stopped engine's for a while longer: the temporary folder is then left, and named.
+  try {
+    fs.rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (e: any) {
+    console.log(`left the temporary folder ${data}: ${e?.code ?? e}`);
+  }
 });
 
 test("the default data folder is SCHOLAY_DATA_DIR, else the system's application data folder", () => {

@@ -106,7 +106,7 @@ jobs:
         run: npm run check
       - if: runner.os == 'Linux'
         working-directory: app
-        run: xvfb-run -a npm test
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm test
       - if: runner.os != 'Linux'
         working-directory: app
         run: npm test
