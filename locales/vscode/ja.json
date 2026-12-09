@@ -5,7 +5,7 @@
   "Built: {name}": "ビルドしました：{name}",
   "Cancelled": "キャンセル済み",
   "Declined; nothing was written": "拒否しました。何も書き込まれていません",
-  "No engine is set: set Scholay's engine path in the settings": "エンジンが設定されていません：設定で Scholay のエンジンのパスを指定してください",
+  "No engine runs for {folder}, and none is set: set Scholay's engine path in the settings": "{folder} のためのエンジンが動いておらず、エンジンも設定されていません：設定で Scholay のエンジンのパスを指定してください",
   "Not connected to the engine": "エンジンに接続していません",
   "Nothing was written: {why}": "何も書き込まれませんでした：{why}",
   "Scholay engine: {folder}": "Scholay エンジン：{folder}",

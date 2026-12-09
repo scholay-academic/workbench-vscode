@@ -4,10 +4,11 @@
  * side bar, takes a save in through the engine, offers citation keys from the library, shows proposals in the
  * difference view, and builds outputs. Every rule is the engine's; this calls its named operations.
  */
+import path from "node:path";
 import * as vscode from "vscode";
 import { EngineLink, type LinkSettings } from "./engine-link";
 import { hostFunctions, opener } from "./host";
-import { CurrentProject, candidateRoots } from "./project";
+import { CurrentProject } from "./project";
 import { ProjectTree } from "./tree";
 import { Writing } from "./writing";
 import { ProposalDocuments, Proposals, proposalScheme } from "./proposals";
@@ -37,10 +38,9 @@ let current: EngineLink | null = null;
 
 export async function activate(context: vscode.ExtensionContext): Promise<Api> {
   setLanguage(vscode.env.language);
-  let project: CurrentProject;
-  const link = new EngineLink(settings, hostFunctions(), () => project?.root() ?? candidateRoots()[0] ?? null, "vscode");
+  const link = new EngineLink(settings, hostFunctions(), "vscode", () => path.join(context.logUri.fsPath, "engine.log"));
   current = link;
-  project = new CurrentProject(link);
+  const project = new CurrentProject(link);
   const tree = new ProjectTree(link, project);
   const writing = new Writing(link, project);
   const citations = new Citations(link, project);

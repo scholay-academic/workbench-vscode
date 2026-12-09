@@ -16,7 +16,11 @@ import type { EngineEvent, EngineLock } from "@scholay-workbench/protocol/wire";
 export type LinkSettings = {
   /** The data folder; empty for the engine's default. */
   dataFolder: string;
-  /** The engine's script (`engine.mjs`); empty to use the one a project's vault carries. */
+  /**
+   * The engine's script (`engine.mjs`), needed only when no engine runs for the data folder. Never guessed: a copy
+   * found in a project's folder may be older than the engine that last ran for the data folder, and a folder from
+   * someone else could carry any script under that name.
+   */
   enginePath: string;
   /** The Node to start the engine with; empty to look in the usual places. */
   nodePath: string;
@@ -25,6 +29,10 @@ export type LinkSettings = {
 /**
  * The engine's default data folder, as the engine states it (`SCHOLAY_DATA_DIR`, else the system's application data
  * folder). It is configuration, not a rule: the engine started without a folder uses the same place.
+ *
+ * This mirrors `dataDirOf` in the main repository's `packages/core/platform.ts` (with `defaultDataDir` in
+ * `packages/engine/engine.ts`), which no published package exports yet. Take it from the protocol or engine package
+ * once one does; until then a change there must be made here too.
  */
 export function defaultDataFolder(env: NodeJS.ProcessEnv = process.env, system: string = process.platform, home = os.homedir()) {
   if (env.SCHOLAY_DATA_DIR) return env.SCHOLAY_DATA_DIR;
@@ -46,9 +54,6 @@ export function findNode(configured: string) {
   if (configured.trim()) return configured.trim();
   return nodeCandidates().find((p) => fs.existsSync(p)) ?? "node";
 }
-
-/** The engine a project's vault carries, put there by the engine when it made the project. */
-export const vaultEngineOf = (projectRoot: string) => path.join(projectRoot, ".obsidian", "plugins", "scholay-workbench", "engine.mjs");
 
 /** The engine's lock in a data folder, if the process it names is alive. */
 export function readLock(dataDir: string): EngineLock | null {
@@ -86,9 +91,9 @@ export class EngineLink {
   constructor(
     private readonly settings: () => LinkSettings,
     private readonly host: HostHandlers,
-    /** The project folder, whose vault may carry an engine when none is set. */
-    private readonly projectRoot: () => string | null = () => null,
     private readonly clientName = "vscode",
+    /** Where a started engine's output goes; it outlives this process, so it is never piped to it. */
+    private readonly logFile: () => string = () => path.join(os.tmpdir(), "scholay-workbench-engine.log"),
   ) {}
 
   get dataDir() {
@@ -115,53 +120,53 @@ export class EngineLink {
     return { dispose: () => void this.closedListeners.delete(fn) };
   }
 
+  /** The engine to start: only the one the settings name. */
   enginePath() {
     const set = this.settings().enginePath.trim();
-    if (set) return path.resolve(set);
-    const root = this.projectRoot();
-    if (root && fs.existsSync(vaultEngineOf(root))) return vaultEngineOf(root);
-    return null;
+    return set ? path.resolve(set) : null;
   }
 
   private async start(dataDir: string): Promise<EngineLock> {
     const engine = this.enginePath();
-    if (!engine) throw new LinkError("No engine is set: set Scholay's engine path in the settings", "no-engine");
+    if (!engine) throw new LinkError("No engine runs for {folder}, and none is set: set Scholay's engine path in the settings", "no-engine", { folder: dataDir });
     if (!fs.existsSync(engine)) throw new LinkError("The engine file is not there: {path}", "no-engine", { path: engine });
     fs.mkdirSync(dataDir, { recursive: true });
-    const child = spawn(findNode(this.settings().nodePath), ["--experimental-sqlite", "--no-warnings=ExperimentalWarning", engine, dataDir], {
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let errors = "";
-    child.stderr?.on("data", (d) => (errors += String(d)));
-    return await new Promise<EngineLock>((resolve, reject) => {
-      const done = (fn: () => void) => {
-        clearTimeout(timer);
-        fn();
-      };
-      const timer = setTimeout(() => reject(new LinkError(errors.trim() || "The engine did not start within 15 seconds", "start-failed")), 15_000);
-      let out = "";
-      child.stdout?.on("data", (d) => {
-        out += String(d);
-        if (!out.includes("\n")) return;
-        const lock = readLock(dataDir);
-        // The engine is left to run by itself; it stops once no client has been connected for a while. What it
-        // prints later is read and dropped (a closed pipe would fail its next write), without holding this process.
-        child.stdout?.removeAllListeners("data");
-        child.stderr?.removeAllListeners("data");
-        for (const s of [child.stdout, child.stderr]) {
-          s?.resume();
-          (s as unknown as { unref?: () => void })?.unref?.();
-        }
-        child.unref();
-        done(() => (lock ? resolve(lock) : reject(new LinkError(errors.trim() || out.trim(), "start-failed"))));
+    // The engine outlives this process (it stops once no client has been connected for a while), so its output goes
+    // to a file of its own, not to pipes whose reader goes away with VS Code's window.
+    const logFile = this.logFile();
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    const log = fs.openSync(logFile, "a");
+    let child;
+    try {
+      child = spawn(findNode(this.settings().nodePath), ["--experimental-sqlite", "--no-warnings=ExperimentalWarning", engine, dataDir], {
+        detached: true,
+        stdio: ["ignore", log, log],
       });
-      child.on("exit", (code) => {
-        const lock = readLock(dataDir);
-        done(() => (lock ? resolve(lock) : reject(new LinkError(errors.trim() || `The engine exited with code ${code}`, "start-failed"))));
-      });
-      child.on("error", (e) => done(() => reject(new LinkError(e.message, "start-failed"))));
-    });
+    } finally {
+      fs.closeSync(log);
+    }
+    child.unref();
+    const told = () => {
+      try {
+        return fs.readFileSync(logFile, "utf8").trim().split("\n").slice(-5).join("\n");
+      } catch {
+        return "";
+      }
+    };
+    // The engine writes its lock once door 1 listens.
+    let exited: number | null | undefined;
+    let failed: Error | null = null;
+    child.on("exit", (code) => (exited = code));
+    child.on("error", (e) => (failed = e));
+    const end = Date.now() + 15_000;
+    while (Date.now() < end) {
+      const lock = readLock(dataDir);
+      if (lock) return lock;
+      if (failed) throw new LinkError((failed as Error).message, "start-failed");
+      if (exited !== undefined) throw new LinkError(told() || `The engine exited with code ${exited}`, "start-failed");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new LinkError(told() || "The engine did not start within 15 seconds", "start-failed");
   }
 
   private async connect(): Promise<EngineClient> {

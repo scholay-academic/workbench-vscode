@@ -2,9 +2,9 @@
   "displayName": "Scholay Workbench",
   "description": "Scholay Workbench のプロジェクトを VS Code で書く：Scholay のエンジンを通して、部分、バージョン、引用、ビルドを扱います。",
   "config.dataFolder": "Scholay のデータフォルダ：このフォルダのエンジンを起動し、動いていれば接続します。空欄：エンジンの既定（`SCHOLAY_DATA_DIR`、なければシステムのアプリケーションデータフォルダ）。",
-  "config.enginePath": "エンジンのスクリプト（`engine.mjs`）。空欄：プロジェクトの保管庫にあるエンジン（`.obsidian/plugins/scholay-workbench/engine.mjs`）。",
-  "config.nodePath": "エンジンを起動する Node（23.3 以降）。空欄：よくある場所、次にパス上の `node`。",
-  "config.recordOnSave": "保存した章をすぐにバージョンとして取り込みます（固定点）。オフ：「今すぐバージョンを記録」を実行したときだけ。",
+  "config.enginePath": "エンジンのスクリプト（`engine.mjs`）。データフォルダーのためのエンジンが動いていないときに起動します。この設定だけが指定します：プロジェクトフォルダー内のコピーは使いません。マシンごとに設定し、ワークスペースからは設定できません。",
+  "config.nodePath": "エンジンを起動する Node（23.3 以降）。空欄：よくある場所、次にパス上の `node`。マシンごとに設定し、ワークスペースからは設定できません。",
+  "config.recordOnSave": "自分で保存した章（保存、すべて保存）をバージョンとして取り込みます（固定点）。自動保存は含みません：その文章は次に自分で保存したとき、または「今すぐバージョンを記録」を実行したときに取り込まれます。オフ：「今すぐバージョンを記録」を実行したときだけ。",
   "container.title": "Scholay",
   "view.project": "プロジェクト",
   "view.project.welcome": "このフォルダは Scholay のプロジェクトではないか、エンジンに接続できません。\n[再読み込み](command:scholay.refresh)",
@@ -18,5 +18,6 @@
   "command.acceptChange": "採用して版として記録",
   "command.declineChange": "拒否",
   "command.keepHeld": "バージョンとして残す",
-  "command.undoHeld": "取り消す"
+  "command.undoHeld": "取り消す",
+  "capabilities.untrustedWorkspaces": "Scholay はこのマシン上のエンジンを起動し、このフォルダーについて問い合わせます。信頼していないフォルダーでは動きません。"
 }

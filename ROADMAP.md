@@ -11,12 +11,14 @@ No dates are promised.
 
 | Step | State |
 | --- | --- |
-| V1 | Side bar built and tested (2026-12-09); the panel's pages in a webview wait for W5 |
-| V2 | Built and tested (2026-12-09); held changes and an assistant turn's change set answered but not produced in the tests |
-| V3 | Built and tested (2026-12-09): web page, PDF and Word builds of a sample project |
+| V1 | Side bar built and tested (2026-12-09); the panel's pages in a webview wait for W5. Since the review of 2026-12-09: the engine is only the one the settings name (never a copy found in a project folder), the extension does not run in a folder that is not trusted, and a workspace cannot name the engine or Node |
+| V2 | Built and tested (2026-12-09). Only a save the person makes is a version, not one auto save makes. A held change to a protected file is produced and kept in the tests; a change held during a job (an assistant turn), `gate.undo`, and an assistant turn's change set (`changes.accept`, `changes.reject`) are answered but not produced in the tests |
+| V3 | Built and tested (2026-12-09): web page, PDF and Word builds of a sample project, the step names the progress showed, and a failed build's log. Stopping a build (`outputs.stop`, from the progress notification's cancel) is not tested |
 | V4 | Not started: nothing is published |
 
-Tested means: the integration tests in a VS Code downloaded for testing (1.149.1 on macOS arm64), with a real engine on a temporary data folder and a project the engine made. Not tried on Linux or Windows, in a VS Code shown in Chinese or Japanese, or on a real project.
+Tested means: the integration tests in a VS Code downloaded for testing (1.149.1 on macOS arm64), with a real engine on a temporary data folder and a project the engine made, and a second run with workspace trust on, a folder that is not trusted and the packaged extension installed. Not tried on Linux or Windows, in a VS Code shown in Chinese or Japanese (started with `--locale`), or on a real project.
+
+Asked of the engine: a listing of the open proposals. The engine gives their count (`manuscript.overview`) but not the rows, so the side bar picks them from `manuscript.history` with the filter the engine uses for the count.
 
 ## V1. A shell over the engine
 
@@ -25,7 +27,7 @@ Tested means: the integration tests in a VS Code downloaded for testing (1.149.1
 
 ## V2. Writing in the editor
 
-- Chapters are edited in VS Code's editor; a save is taken in by the engine as a recorded version, as a person's own writing is in the vault. **Done** (`manuscript.record` after a save; held changes kept or undone through `gate.keep` and `gate.undo`).
+- Chapters are edited in VS Code's editor; a save is taken in by the engine as a recorded version, as a person's own writing is in the vault. **Done** (`manuscript.record` after a save the person makes, not after auto save; held changes kept or undone through `gate.keep` and `gate.undo`).
 - Citation keys completed from the library; a hover shows the record. **Done** (`citations.candidates`, `citations.list`, `citations.at`; hover follows the saved text).
 - A proposal's changes shown in VS Code's own difference view, with accept and decline. **Done.**
 

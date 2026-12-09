@@ -21,3 +21,14 @@ test("numbers are written for the locale, counts pick their noun, and an engine 
   const e = Object.assign(new Error("The genre has no kind {kind}"), { detail: { kind: "design" } });
   assert.equal(tError(e), "The genre has no kind design");
 });
+
+test("times are written in the interface's language, not the system's", async () => {
+  const { dateTime } = await import("../../src/i18n");
+  const at = Date.UTC(2026, 11, 9, 10, 30);
+  setLanguage("zh-cn");
+  assert.equal(dateTime(at), new Date(at).toLocaleString("zh-CN"));
+  setLanguage("ja");
+  assert.equal(dateTime(at), new Date(at).toLocaleString("ja-JP"));
+  setLanguage("en");
+  assert.equal(dateTime(at), new Date(at).toLocaleString("en-US"));
+});

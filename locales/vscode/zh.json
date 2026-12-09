@@ -5,7 +5,7 @@
   "Built: {name}": "已构建：{name}",
   "Cancelled": "已取消",
   "Declined; nothing was written": "已拒绝，没有写入任何内容",
-  "No engine is set: set Scholay's engine path in the settings": "没有设置引擎：请在设置中填写 Scholay 引擎的路径",
+  "No engine runs for {folder}, and none is set: set Scholay's engine path in the settings": "没有引擎在为 {folder} 运行，也没有设置引擎：请在设置中填写 Scholay 引擎的路径",
   "Not connected to the engine": "未连接到引擎",
   "Nothing was written: {why}": "没有写入任何内容：{why}",
   "Scholay engine: {folder}": "Scholay 引擎：{folder}",

@@ -17,6 +17,13 @@
     "Other"
   ],
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "%capabilities.untrustedWorkspaces%"
+    },
+    "virtualWorkspaces": false
+  },
   "activationEvents": [
     "workspaceContains:scholay.project.json"
   ],
@@ -33,13 +40,13 @@
         "scholay.enginePath": {
           "type": "string",
           "default": "",
-          "scope": "machine-overridable",
+          "scope": "machine",
           "markdownDescription": "%config.enginePath%"
         },
         "scholay.nodePath": {
           "type": "string",
           "default": "",
-          "scope": "machine-overridable",
+          "scope": "machine",
           "markdownDescription": "%config.nodePath%"
         },
         "scholay.recordOnSave": {

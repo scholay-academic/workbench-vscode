@@ -8,7 +8,7 @@ import * as vscode from "vscode";
 import type { EngineLink } from "./engine-link";
 import type { CurrentProject } from "./project";
 import { buildStatusText, type Build, type Purpose } from "./tree";
-import { t, tError } from "./i18n";
+import { dateTime, t, tError } from "./i18n";
 
 export class Builds implements vscode.Disposable {
   private log = vscode.window.createOutputChannel("Scholay");
@@ -16,6 +16,8 @@ export class Builds implements vscode.Disposable {
   private sub: vscode.Disposable;
   /** Why the last build did not start, as the engine said it: shown to the person, kept for the tests. */
   lastError = "";
+  /** The step names the last build's progress showed, in order: kept for the tests. */
+  shownSteps: string[] = [];
 
   constructor(
     private readonly link: EngineLink,
@@ -52,7 +54,7 @@ export class Builds implements vscode.Disposable {
         purposes.map((p) => ({
           label: t(p.name),
           description: (p.formats ?? []).join(", "),
-          detail: p.latest ? `${buildStatusText(p.latest.status)} · ${new Date(p.latest.endedAt ?? p.latest.createdAt).toLocaleString()}` : t("not built yet"),
+          detail: p.latest ? `${buildStatusText(p.latest.status)} · ${dateTime(p.latest.endedAt ?? p.latest.createdAt)}` : t("not built yet"),
           id: p.id,
         })),
         { title: t("Build"), placeHolder: t("What to build") },
@@ -83,6 +85,7 @@ export class Builds implements vscode.Disposable {
     let current = build;
     cancel.onCancellationRequested(() => void this.link.call("outputs.stop", { projectId, buildId: build.id }).catch(() => undefined));
     let shown = 0;
+    this.shownSteps = [];
     // Until the build has ended and the engine no longer counts it as the project's running build.
     let busy = true;
     while (current.status === "running" || busy) {
@@ -109,6 +112,7 @@ export class Builds implements vscode.Disposable {
       const increment = steps.length ? (100 * done) / steps.length - shown : 0;
       shown += increment;
       progress.report({ message: running ? t(running.name) : undefined, increment });
+      if (running && this.shownSteps.at(-1) !== running.name) this.shownSteps.push(running.name);
     }
     return current;
   }
@@ -126,14 +130,17 @@ export class Builds implements vscode.Disposable {
     if (pick === showLog) await this.showLog(projectId, b.id);
   }
 
+  /** Show a build's log in the output panel; resolves with the text shown. */
   async showLog(projectId: string, buildId: string) {
     try {
       const r = await this.link.call<{ text: string; cut: boolean }>("outputs.log", { projectId, buildId });
       this.log.clear();
       this.log.append(r.text);
       this.log.show(true);
+      return r.text;
     } catch (e) {
       void vscode.window.showErrorMessage(tError(e));
+      return null;
     }
   }
 

@@ -66,6 +66,13 @@ test("the extension starts the engine for the data folder in its settings and fi
   assert.ok(connections.includes("vscode"), connections);
 });
 
+test("a workspace setting cannot name the engine or Node; the user's are used", async () => {
+  const c = vscode.workspace.getConfiguration("scholay");
+  assert.equal(c.get("enginePath"), process.env.SCHOLAY_TEST_KIT, "the folder's .vscode/settings.json names another script");
+  assert.equal(api.link.enginePath(), process.env.SCHOLAY_TEST_KIT);
+  assert.equal(fs.existsSync(process.env.SCHOLAY_TEST_PLANTED_MARKER!), false, "the workspace's script never ran");
+});
+
 test("the side bar shows parts, versions, the citation check's counts and purposes, read from the engine", async () => {
   await api.refresh();
   assert.deepEqual((await children()).map(labelOf), ["Parts", "Versions", "Citations", "Builds"]);
@@ -176,6 +183,7 @@ test("a proposal is shown in the difference view and accepted through the engine
   const changeId = await propose("More writing", "More careful writing", "Say it carefully");
   const sections = (await children()).map(labelOf);
   assert.equal(sections[0], "To decide 1");
+  assert.equal(api.tree.waiting().length, api.tree.last.overview?.proposals, "the rows shown agree with the engine's count");
   const files = await api.tree.getChildren((await api.tree.getChildren(await api.tree.getChildren().then((r) => r[0])))[0]);
   assert.equal(files[0].command?.command, "scholay.showChange");
   await vscode.commands.executeCommand("scholay.showChange", { changeId, path: chapterRel });
@@ -240,6 +248,9 @@ test("a build the engine refuses ends as failed, and says why", async () => {
   const b = await vscode.commands.executeCommand<any>("scholay.build", "web-page");
   assert.equal(b.status, "failed");
   assert.match(b.error ?? "", /@nobody2019/);
+  const log = await api.builds.showLog(projectId, b.id);
+  const fromEngine = await client.call<{ text: string }>("outputs.log", { projectId, buildId: b.id });
+  assert.equal(log, fromEngine.text, "the log shown is the engine's");
   await api.refresh();
   const row = (await children("Builds")).find((i) => i.contextValue === "purpose" && (i as any).data.id === "web-page");
   assert.match(String(row?.description), /^Failed/);
@@ -274,10 +285,58 @@ test("a web page is built with progress, and the page it made is opened through 
 
 test("a PDF is built with progress, and the PDF it made is opened through the engine", async () => {
   await buildAndOpen("review-copy", ".pdf");
+  const build = (await client.call<{ builds: { purpose?: string; steps: { name: string }[] }[] }>("outputs.builds", { projectId, limit: 5 })).builds.find((b) => b.purpose === "review-copy")!;
+  const names = build.steps.map((x) => x.name);
+  assert.ok(api.builds.shownSteps.length > 0, "the progress named at least one step");
+  for (const n of api.builds.shownSteps) assert.ok(names.includes(n), `${n} is one of the build's steps (${names.join(", ")})`);
 });
 
 test("the Word copy is built, and the document it made is opened through the engine", async () => {
   await buildAndOpen("editable-copy", ".docx");
+});
+
+test("a save made by auto save is not a version; the writing is taken in at the next fixed point the person makes", async () => {
+  const files = vscode.workspace.getConfiguration("files");
+  await files.update("autoSaveDelay", 200, vscode.ConfigurationTarget.Global);
+  await files.update("autoSave", "afterDelay", vscode.ConfigurationTarget.Global);
+  const versions = async () => (await history()).filter((r) => r.version !== null).length;
+  const before = await versions();
+  let adopted = 0;
+  const sub = api.writing.onDidRecord((r) => void (r.adopted && adopted++));
+  try {
+    const doc = await vscode.workspace.openTextDocument(chapterUri);
+    const editor = await vscode.window.showTextDocument(doc);
+    await editor.edit((e) => e.insert(doc.lineAt(doc.lineCount - 1).range.end, "\nA line auto save wrote.\n"));
+    await until("auto save to write the file", () => !doc.isDirty && fs.readFileSync(chapterFile, "utf8").includes("A line auto save wrote."));
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(adopted, 0, "no fixed point followed the auto save");
+    assert.equal(await versions(), before, "no version was recorded");
+  } finally {
+    sub.dispose();
+    await files.update("autoSave", "off", vscode.ConfigurationTarget.Global);
+  }
+  const r = await vscode.commands.executeCommand<any>("scholay.recordVersion");
+  assert.ok(r.adopted, "the person's own fixed point takes the writing in");
+  assert.equal(await versions(), before + 1);
+});
+
+test("a protected file changed outside Scholay is held at the gate, shown to decide, and kept through the engine", async () => {
+  const file = path.join(root, "scholay.project.json");
+  // The same configuration written differently: the file changed, its meaning did not.
+  fs.writeFileSync(file, JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8")), null, 4) + "\n");
+  const r = await api.writing.record(false);
+  const held = r?.held.find((h) => h.path === "scholay.project.json");
+  assert.ok(held, `the gate held the change: ${JSON.stringify(r)}`);
+  assert.equal(held.protected, true);
+  await api.refresh();
+  const decide = await children("To decide");
+  const row = decide.find((i) => (i as any).data?.id === held.id);
+  assert.equal(row?.contextValue, "held-protected");
+  await vscode.commands.executeCommand("scholay.keepHeld", held.id);
+  const overview = await client.call<{ held: { id: string }[] }>("manuscript.overview", { projectId });
+  assert.ok(!overview.held.some((h) => h.id === held.id), "the engine no longer holds it");
+  await api.refresh();
+  assert.ok(!(await children()).map(labelOf).some((l) => l.startsWith("To decide")));
 });
 
 export async function run() {

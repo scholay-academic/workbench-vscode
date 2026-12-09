@@ -3,6 +3,10 @@
  * does; the extension then asks the engine for a fixed point (`manuscript.record`). The engine's gate decides what
  * the save was: a chapter written by hand becomes a version; a change made while a job runs, or to a protected
  * file, is held until the person keeps it (`gate.keep`) or undoes it (`gate.undo`). The extension writes no record.
+ *
+ * Only a save the person makes (Save, Save All) is followed by a fixed point. A save made by VS Code's auto save
+ * (after a delay, on a change of focus or window) is not: each pause in typing would otherwise be a version. What it
+ * wrote is taken in at the person's next save of their own, by *Record a version now*, or when the project next opens.
  */
 import * as vscode from "vscode";
 import type { EngineLink } from "./engine-link";
@@ -17,6 +21,8 @@ export class Writing implements vscode.Disposable {
   private running: Promise<RecordResult | null> | null = null;
   private again = false;
   private subs: vscode.Disposable[] = [];
+  /** Why each document is being saved, as VS Code said just before the save. */
+  private reasons = new Map<string, vscode.TextDocumentSaveReason>();
   /** The last fixed point's answer: read by the tests. */
   last: RecordResult | null = null;
   private recorded = new vscode.EventEmitter<RecordResult>();
@@ -26,11 +32,18 @@ export class Writing implements vscode.Disposable {
     private readonly link: EngineLink,
     private readonly project: CurrentProject,
   ) {
-    this.subs.push(vscode.workspace.onDidSaveTextDocument((doc) => this.saved(doc)));
+    this.subs.push(
+      vscode.workspace.onWillSaveTextDocument((e) => this.reasons.set(e.document.uri.toString(), e.reason)),
+      vscode.workspace.onDidSaveTextDocument((doc) => this.saved(doc)),
+    );
   }
 
   private saved(doc: vscode.TextDocument) {
+    const reason = this.reasons.get(doc.uri.toString());
+    this.reasons.delete(doc.uri.toString());
     if (doc.uri.scheme !== "file") return;
+    // A save VS Code made by itself is not a point the person chose. A save whose reason was not told is taken as theirs.
+    if (reason === vscode.TextDocumentSaveReason.AfterDelay || reason === vscode.TextDocumentSaveReason.FocusOut) return;
     if (!vscode.workspace.getConfiguration("scholay").get<boolean>("recordOnSave", true)) return;
     const rel = this.project.relative(doc.uri.fsPath);
     // Scholay's own folders are the engine's; a save there is not writing.

@@ -32,11 +32,6 @@ export class CurrentProject {
 
   constructor(private readonly link: EngineLink) {}
 
-  /** The first candidate folder, before the engine is asked: where the vault's engine may be found. */
-  root(): string | null {
-    return this.row?.root ?? candidateRoots()[0] ?? null;
-  }
-
   /** The project, asked of the engine once, again after `reset`. */
   get(): Promise<ProjectRow | null> {
     this.found ??= this.resolve().catch((e) => {

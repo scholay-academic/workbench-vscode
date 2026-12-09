@@ -7,7 +7,7 @@
 import * as vscode from "vscode";
 import type { EngineLink } from "./engine-link";
 import type { CurrentProject } from "./project";
-import { t, tError } from "./i18n";
+import { dateTime, t, tError } from "./i18n";
 
 export type HistoryRow = {
   id: string;
@@ -26,6 +26,8 @@ export type Overview = {
   chapters: { path: string; role: string; title: string; words: number; missing?: boolean }[];
   words: number;
   versions: number;
+  /** Open proposals that can still be applied, as the engine counts them. */
+  proposals: number;
   held: HeldRow[];
   job: string | null;
 };
@@ -51,7 +53,7 @@ export type Purpose = { id: string; name: string; formats?: string[]; latest: Bu
 
 export type Item = vscode.TreeItem & { children?: () => Promise<Item[]> | Item[]; data?: any };
 
-const when = (at: number) => (at ? new Date(at).toLocaleString() : "");
+const when = (at: number) => (at ? dateTime(at) : "");
 
 /** The text of who made a version or a proposal, from the record's own fields. */
 function byWhom(r: HistoryRow) {
@@ -139,9 +141,9 @@ export class ProjectTree implements vscode.TreeDataProvider<Item> {
     const l = this.last;
     if (l.error) return [leaf(l.error, { iconPath: new vscode.ThemeIcon("warning") })];
     const roots: Item[] = [];
-    const waiting = this.waiting();
+    const open = l.overview?.proposals ?? this.waiting().length;
     const held = l.overview?.held ?? [];
-    if (waiting.length || held.length) roots.push(section(t("To decide {count}", { count: waiting.length + held.length }), "git-pull-request", async () => this.waitingItems()));
+    if (open || held.length) roots.push(section(t("To decide {count}", { count: open + held.length }), "git-pull-request", async () => this.waitingItems()));
     roots.push(section(t("Parts"), "book", async () => this.partItems(), l.overview ? t("{count} words", { count: l.overview.words }) : undefined));
     roots.push(section(t("Versions"), "history", async () => this.versionItems(), l.overview ? String(l.overview.versions) : undefined));
     roots.push(section(t("Citations"), "quote", async () => this.citationItems()));
@@ -149,7 +151,12 @@ export class ProjectTree implements vscode.TreeDataProvider<Item> {
     return roots;
   }
 
-  /** Open proposals that can still be applied as they stand: the engine marks the others stale. */
+  /**
+   * Open proposals that can still be applied as they stand: the engine marks the others stale. The engine gives no
+   * listing of them, only their count (`manuscript.overview`'s `proposals`), which it takes from the same history rows
+   * with the same filter (`overview` in the main repository's packages/engine/manuscript/manuscript.ts). The count the
+   * side bar shows is the engine's; the rows are these. An engine listing would let every shell drop this filter.
+   */
   waiting(): HistoryRow[] {
     return (this.last.history ?? []).filter((r) => r.kind === "change" && r.version === null && !r.stale && !!r.changeId);
   }

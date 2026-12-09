@@ -29,6 +29,9 @@ export function setLanguage(language: string) {
 
 export const locale = () => current;
 
+/** A time as the interface's language writes it, not the operating system's. */
+export const dateTime = (at: number) => new Date(at).toLocaleString(tags[current]);
+
 export function translate(loc: Locale, text: string, vars?: MessageVars) {
   let message = text;
   if (loc !== "en") for (const c of catalogues[loc]) if (Object.hasOwn(c, text)) {
