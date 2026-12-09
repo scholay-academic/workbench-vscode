@@ -323,7 +323,13 @@ test("a build the engine refuses ends as failed, and says why", async () => {
 
 test("the missing key is fixed in the editor; the save is a version and the problem leaves the Problems panel", async () => {
   const doc = await vscode.workspace.openTextDocument(chapterUri);
+  // The tests before changed the chapter on disk through the engine: the editor is edited once it holds that text, or
+  // VS Code refuses the save ("File Modified Since"), as it would for a person typing into a stale buffer.
+  await until("the editor to hold the chapter as it is on disk", () => doc.getText() === fs.readFileSync(chapterFile, "utf8"));
   const editor = await vscode.window.showTextDocument(doc);
+  // Read again from disk (nothing unsaved is lost: the buffer holds what the disk holds), so the save's check of the
+  // file's time is against the file as it is now.
+  if (!doc.isDirty) await vscode.commands.executeCommand("workbench.action.files.revert");
   const at = doc.getText().indexOf("[@nobody2019]");
   await editor.edit((e) => e.replace(new vscode.Range(doc.positionAt(at), doc.positionAt(at + "[@nobody2019]".length)), "[@doe2021, p. 7]"));
   const recorded = new Promise((resolve) => {
@@ -821,12 +827,19 @@ export async function run() {
   const failed: string[] = [];
   for (const t of tests) {
     const started = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await t.fn();
+      // A test that hangs (a build that never ends) fails by itself after five minutes, and the others still run.
+      await Promise.race([
+        t.fn(),
+        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("the test did not end within five minutes")), 300_000))),
+      ]);
       console.log(`  ✔ ${t.name} (${Date.now() - started} ms)`);
     } catch (e: any) {
       failed.push(t.name);
       console.log(`  ✖ ${t.name}\n    ${String(e?.stack ?? e).split("\n").join("\n    ")}`);
+    } finally {
+      clearTimeout(timer);
     }
   }
   client?.close();
