@@ -255,10 +255,11 @@
     "check": "npm run typecheck && npm run i18n:check && npm run unit",
     "test": "npm run build && node scripts/integration.mjs",
     "package": "npm run build && node -e \"require('fs').mkdirSync('dist-vsix',{recursive:true})\" && vsce package --no-dependencies --out dist-vsix/scholay-workbench.vsix",
-    "sync:locales": "node scripts/sync-locales.mjs"
+    "sync:locales": "node scripts/sync-locales.mjs",
+    "sync:protocol": "node scripts/sync-protocol.mjs"
   },
   "dependencies": {
-    "@scholay-workbench/protocol": "file:/private/tmp/claude-501/s/255479322200/scratchpad/wave2/protocol"
+    "@scholay-workbench/protocol": "file:vendor/protocol"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
