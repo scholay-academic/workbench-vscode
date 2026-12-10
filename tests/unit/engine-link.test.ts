@@ -89,6 +89,23 @@ test("events reach the link, and a project made through operations is found by i
   assert.equal((await link.call<{ id: string } | null>("projects.at", { root }))?.id, p.id);
 });
 
+test("a lock taken for one left behind that was a running engine's after all: the engine started says so, and the link uses the running one", { skip }, async () => {
+  // A door can refuse a connection for a moment (a busy system); the link then starts an engine over the lock, and
+  // that engine finds the running one and exits. The running engine is the answer, not a failure to start.
+  const settings = () => ({ dataFolder: data, enginePath: kit, nodePath: process.execPath });
+  const first = new EngineLink(settings, {}, "unit-d", logFile);
+  links.push(first);
+  await first.call("engine.info");
+  const running = readLock(data);
+  assert.ok(running, "an engine runs for the data folder");
+  const link = new EngineLink(settings, {}, "unit-e", logFile);
+  links.push(link);
+  const got = await (link as any).start(data, running);
+  assert.equal(got.started, false);
+  assert.equal(got.lock.token, running!.token);
+  assert.equal(readLock(data)?.pid, running!.pid, "still one engine for the data folder");
+});
+
 test("a lock left by an engine that is gone, its process number in use again, gives way to the engine the link starts", { skip }, async () => {
   // An engine ended by the system (on Windows any signal does that) leaves its lock, and Windows soon gives its
   // process number to another process: here this test's own, with a port nothing listens on.

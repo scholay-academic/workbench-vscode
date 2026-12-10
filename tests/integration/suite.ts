@@ -360,7 +360,26 @@ test("a web page is built with progress, and the page it made is opened through 
   await buildAndOpen("web-page", ".html");
 });
 
+/**
+ * On macOS, the template's fonts that the system has not installed, asked of the system's font manager before any
+ * build: XeLaTeX there looked for a missing one for some sixteen minutes before it said so. Null where it cannot be
+ * asked (another system, or osascript failing): the build is then the test.
+ */
+function missingMacFonts(): string[] | null {
+  if (process.platform !== "darwin") return null;
+  try {
+    const listed = execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", 'ObjC.import("AppKit"); ObjC.deepUnwrap($.NSFontManager.sharedFontManager.availableFontFamilies).join("\\n")'], { encoding: "utf8", timeout: 30_000 });
+    const have = new Set(listed.split("\n").map((f) => f.trim()));
+    return templateFonts.filter((f) => !have.has(f));
+  } catch {
+    return null;
+  }
+}
+
 test("a PDF is built with progress, and the PDF it made is opened through the engine", async () => {
+  const missing = missingMacFonts();
+  if (missing?.length)
+    skip(`on darwin the engine's paper template names the macOS font${missing.length > 1 ? "s" : ""} ${missing.map((f) => `"${f}"`).join(", ")}, which this system has not installed (checked before building), so no PDF was built and nothing was opened (the template's gap, not the extension's)`);
   await buildAndOpen("review-copy", ".pdf");
   const build = (await client.call<{ builds: { purpose?: string; steps: { name: string }[] }[] }>("outputs.builds", { projectId, limit: 5 })).builds.find((b) => b.purpose === "review-copy")!;
   const names = build.steps.map((x) => x.name);

@@ -7,6 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { EngineClient } from "@scholay-workbench/protocol/socket";
@@ -25,6 +26,20 @@ export type LinkSettings = {
   /** The Node to start the engine with; empty to look in the usual places. */
   nodePath: string;
 };
+
+/** Whether something listens on the lock's port (a refusal is an answer of no; a wait that runs out is not). */
+function doorAnswers(port: number, waitMs = 5000) {
+  return new Promise<boolean>((resolve) => {
+    const socket = net.connect({ port, host: "127.0.0.1" });
+    const done = (answers: boolean) => {
+      socket.destroy();
+      resolve(answers);
+    };
+    socket.setTimeout(waitMs, () => done(true));
+    socket.once("connect", () => done(true));
+    socket.once("error", (e: NodeJS.ErrnoException) => done(e.code !== "ECONNREFUSED"));
+  });
+}
 
 /**
  * The engine's default data folder, as the engine states it (`SCHOLAY_DATA_DIR`, else the system's application data
@@ -136,7 +151,7 @@ export class EngineLink {
    * Start the engine and wait for its lock. `stale`: a lock left by an engine that is gone, whose process number
    * another process now has (Windows gives numbers out again soon); only a lock with another token is the new one's.
    */
-  private async start(dataDir: string, stale: EngineLock | null = null): Promise<EngineLock> {
+  private async start(dataDir: string, stale: EngineLock | null = null): Promise<{ lock: EngineLock; started: boolean }> {
     const engine = this.enginePath();
     if (!engine) throw new LinkError("No engine runs for {folder}, and none is set: set Scholay's engine path in the settings", "no-engine", { folder: dataDir });
     if (!fs.existsSync(engine)) throw new LinkError("The engine file is not there: {path}", "no-engine", { path: engine });
@@ -173,9 +188,15 @@ export class EngineLink {
     const end = Date.now() + 15_000;
     while (Date.now() < end) {
       const lock = readLock(dataDir);
-      if (lock && lock.token !== stale?.token) return lock;
+      if (lock && lock.token !== stale?.token) return { lock, started: lock.pid === child.pid };
       if (failed) throw new LinkError((failed as Error).message, "start-failed");
-      if (exited !== undefined) throw new LinkError(told() || `The engine exited with code ${exited}`, "start-failed");
+      if (exited !== undefined) {
+        // The engine found one running and said so ({"state":"running"}): the lock taken for one left behind was a
+        // live engine's after all (its door had refused for a moment). That engine is the answer.
+        const now = readLock(dataDir);
+        if (now && (await doorAnswers(now.port))) return { lock: now, started: false };
+        throw new LinkError(told() || `The engine exited with code ${exited}`, "start-failed");
+      }
       await new Promise((r) => setTimeout(r, 100));
     }
     throw new LinkError(told() || "The engine did not start within 15 seconds", "start-failed");
@@ -199,8 +220,8 @@ export class EngineLink {
       }
     }
     if (!connected) {
-      const lock = await this.start(dataDir, stale);
-      this.started = true;
+      const { lock, started } = await this.start(dataDir, stale);
+      this.started = started;
       connected = await EngineClient.connect(lock.port, lock.token, this.host, this.clientName);
     }
     const { client, engine } = connected;
