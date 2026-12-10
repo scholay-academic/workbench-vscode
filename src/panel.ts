@@ -80,13 +80,23 @@ export class PanelView implements vscode.Disposable {
     return vscode.Uri.joinPath(this.context.extensionUri, "vendor", "panel", "dist", "webview");
   }
 
+  /**
+   * What this window last kept, held in memory as well. In VS Code 1.150 a value kept in globalState during the session
+   * was seen read back as the one kept before it (the door opened again for the webview's origin was then taken for
+   * another program's, and closing the panel left it open). The stored copy is read only when this window has kept
+   * nothing yet, as after a restart.
+   */
+  private keptHere: Kept | null = null;
+
   private kept(): Kept | null {
-    const k = this.context.globalState.get<Kept>(keptKey);
+    const k = this.keptHere ?? this.context.globalState.get<Kept>(keptKey);
     return k && k.dataDir === this.link.dataDir ? k : null;
   }
 
   private async keep(k: Partial<Kept>) {
-    await this.context.globalState.update(keptKey, { ...(this.kept() ?? {}), ...k, dataDir: this.link.dataDir });
+    const next = { ...(this.kept() ?? {}), ...k, dataDir: this.link.dataDir } as Kept;
+    this.keptHere = next;
+    await this.context.globalState.update(keptKey, next);
   }
 
   private serveFile(): ServeFile | null {

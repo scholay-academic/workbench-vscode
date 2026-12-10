@@ -1,0 +1,131 @@
+name: CI
+on:
+  push:
+    branches: [main, windows]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      engine-ref:
+        description: Branch of scholay-workbench/workbench the engine is built from
+        required: false
+        default: windows
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ENGINE_REF: ${{ inputs.engine-ref || 'windows' }}
+jobs:
+  test:
+    # The type check, the i18n check and the unit tests, then the integration tests in a VS Code downloaded for testing
+    # (@vscode/test-electron), each against a real engine built from the main repository's source. The integration
+    # tests build a web page, a PDF and a Word copy in the engine's sandbox, so each system gets Pandoc, a TeX with
+    # XeLaTeX and latexmk, and poppler, as the main repository's own build job installs them. Playwright drives the
+    # panel's webview from outside (scripts/integration.mjs). The .vsix is kept from the Linux run.
+    name: Check and integration tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - uses: actions/checkout@v4
+        with:
+          repository: scholay-workbench/workbench
+          ref: ${{ env.ENGINE_REF }}
+          path: workbench
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 23
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            workbench/package-lock.json
+      # What the builds run, per system (the main repository's .github/workflows/ci.yml, job "builds").
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb bubblewrap pandoc poppler-utils latexmk texlive-xetex texlive-latex-extra texlive-fonts-recommended texlive-bibtex-extra biber lmodern
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'macOS'
+        run: |
+          brew install pandoc poppler
+          brew install --cask basictex
+          echo /Library/TeX/texbin >> "$GITHUB_PATH"
+          sudo /Library/TeX/texbin/tlmgr update --self
+          sudo /Library/TeX/texbin/tlmgr install latexmk
+          # What the paper template loads, beyond BasicTeX (as the main repository's CI installs it).
+          sudo /Library/TeX/texbin/tlmgr install xcolor geometry setspace footnotehyper bookmark xurl booktabs etoolbox unicode-math fontspec lm lm-math parskip upquote microtype xecjk caption float
+      - if: runner.os == 'Windows'
+        run: choco install pandoc poppler -y --no-progress
+      # TeX Live from CTAN's own installer, into C:\texlive, with scheme-basic, XeLaTeX, latexmk and TeX Live's Perl.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $t = $env:RUNNER_TEMP
+          Invoke-WebRequest https://mirror.ctan.org/systems/texlive/tlnet/install-tl.zip -OutFile "$t\install-tl.zip"
+          Expand-Archive "$t\install-tl.zip" -DestinationPath "$t\itl"
+          $dir = (Get-ChildItem "$t\itl" -Directory | Select-Object -First 1).FullName
+          @(
+            'selected_scheme scheme-basic',
+            'TEXDIR C:/texlive',
+            'TEXMFLOCAL C:/texlive/texmf-local',
+            'TEXMFSYSVAR C:/texlive/texmf-var',
+            'TEXMFSYSCONFIG C:/texlive/texmf-config',
+            'instopt_adjustpath 0',
+            'tlpdbopt_install_docfiles 0',
+            'tlpdbopt_install_srcfiles 0'
+          ) | Set-Content "$t\tl.profile"
+          & "$dir\install-tl-windows.bat" -no-gui -no-interaction -profile "$t\tl.profile"
+          if (-not (Test-Path C:\texlive\bin\windows\tlmgr.bat)) { throw "TeX Live was not installed" }
+          & C:\texlive\bin\windows\tlmgr.bat install xetex latexmk tlperl.windows
+          # What the paper template loads, beyond scheme-basic (as the main repository's CI installs it).
+          & C:\texlive\bin\windows\tlmgr.bat install xcolor geometry setspace footnotehyper bookmark xurl booktabs etoolbox unicode-math fontspec lm lm-math parskip upquote microtype xecjk caption float
+          "C:\texlive\bin\windows" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: The engine, built from source
+        working-directory: workbench
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:engine
+          echo "engine at $(git rev-parse HEAD)"
+      # The tests' temporary folders under the runner's own (on Windows a path with no short 8.3 names in it), the
+      # engine, and Playwright in a folder of its own (it connects to VS Code's window; no browser is downloaded).
+      - name: Where the tests look
+        shell: bash
+        run: |
+          node -e "const p=require('path'),t=process.env.RUNNER_TEMP;require('fs').mkdirSync(p.join(t,'t'),{recursive:true});console.log('SCHOLAY_TEST_TMP='+p.join(t,'t'));console.log('SCHOLAY_KIT_ENGINE='+p.resolve('workbench/dist/plugin/engine.mjs'));console.log('SCHOLAY_PLAYWRIGHT='+p.join(t,'pw','node_modules','playwright'));console.log('SCHOLAY_TEST_OUT='+p.join(t,'out'))" >> "$GITHUB_ENV"
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - working-directory: app
+        run: npm ci --no-audit --no-fund
+      - working-directory: app
+        run: npm run check
+      - if: runner.os == 'Linux'
+        working-directory: app
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm test
+      - if: runner.os != 'Linux'
+        working-directory: app
+        run: npm test
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-pictures-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+      - if: runner.os == 'Linux'
+        working-directory: app
+        run: npm run package
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scholay-workbench-vsix
+          path: app/dist-vsix/scholay-workbench.vsix
+          if-no-files-found: error

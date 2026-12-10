@@ -4,8 +4,9 @@
 // the extension's own catalogues that the main repository also has is reported, so the shared text is used.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => JSON.parse(fs.readFileSync(path.join(root, p), "utf8"));
 const main = { zh: read("locales/zh.json"), ja: read("locales/ja.json") };
 const own = { zh: read("locales/vscode/zh.json"), ja: read("locales/vscode/ja.json") };
