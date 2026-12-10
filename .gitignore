@@ -1,5 +1,5 @@
 node_modules/
-dist/
+/dist/
 build/
 out/
 *.log
@@ -13,3 +13,8 @@ auth.json
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# Test instances and packages
+.vscode-test/
+dist-vsix/
+*.vsix
