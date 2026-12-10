@@ -58,6 +58,11 @@ function said(en: string, vars: Record<string, string | number> = {}, at: "start
 
 const tests: { name: string; fn: () => Promise<void>; minutes: number }[] = [];
 const test = (name: string, fn: () => Promise<void>, minutes = 5) => tests.push({ name, fn, minutes });
+/** A test that could not check what it is for on this system: counted as skipped, never as passed. */
+class Skipped extends Error {}
+const skip = (reason: string): never => {
+  throw new Skipped(reason);
+};
 
 async function until<T>(what: string, fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;
@@ -262,7 +267,7 @@ test("a declined proposal writes nothing and leaves the list", async () => {
  */
 const templateFonts = ["Times New Roman", "Songti SC", "Heiti SC", "Kaiti SC"];
 
-async function buildAndOpen(purpose: string, extension: string): Promise<boolean> {
+async function buildAndOpen(purpose: string, extension: string): Promise<void> {
   const b = await vscode.commands.executeCommand<any>("scholay.build", purpose);
   assert.ok(b, `the build ran: ${api.builds.lastError}`);
   if (b.status !== "candidate") {
@@ -271,8 +276,7 @@ async function buildAndOpen(purpose: string, extension: string): Promise<boolean
     // The fonts are macOS's, and Songti SC, Heiti SC and Kaiti SC are fonts macOS downloads on demand: a macOS
     // runner does not have them either.
     if (extension === ".pdf" && missing && templateFonts.includes(missing)) {
-      console.log(`    SKIPPED on ${process.platform}: the engine's paper template names the macOS font "${missing}", which this system does not have, so XeLaTeX made no PDF (the template's gap, not the extension's)`);
-      return false;
+      skip(`on ${process.platform} the engine's paper template names the macOS font "${missing}", which this system does not have, so XeLaTeX made no PDF and nothing was opened (the template's gap, not the extension's)`);
     }
     throw new Error(`the build of ${purpose} ended ${b.status}: ${b.error ?? ""}\n${log.text.slice(-2000)}`);
   }
@@ -294,7 +298,6 @@ async function buildAndOpen(purpose: string, extension: string): Promise<boolean
   await api.refresh();
   const row = (await children("Builds")).find((i) => i.contextValue === "purpose" && (i as any).data.id === purpose);
   assert.match(String(row?.description), /^Candidate/);
-  return true;
 }
 
 /**
@@ -358,7 +361,7 @@ test("a web page is built with progress, and the page it made is opened through 
 });
 
 test("a PDF is built with progress, and the PDF it made is opened through the engine", async () => {
-  if (!(await buildAndOpen("review-copy", ".pdf"))) return;
+  await buildAndOpen("review-copy", ".pdf");
   const build = (await client.call<{ builds: { purpose?: string; steps: { name: string }[] }[] }>("outputs.builds", { projectId, limit: 5 })).builds.find((b) => b.purpose === "review-copy")!;
   const names = build.steps.map((x) => x.name);
   assert.ok(api.builds.shownSteps.length > 0, "the progress named at least one step");
@@ -445,8 +448,7 @@ test("the panel opens in a webview: the door takes the webview's origin, and the
 
 test("a host request from the panel's connection is answered with VS Code's own file dialog", async () => {
   if (!process.env.SCHOLAY_TEST_DRIVEN) {
-    console.log("    SKIPPED: SCHOLAY_PLAYWRIGHT is not set, so nothing clicks in the webview");
-    return;
+    skip("SCHOLAY_PLAYWRIGHT is not set, so nothing clicks in the webview");
   }
   const signals = process.env.SCHOLAY_TEST_SIGNALS!;
   const file = process.env.SCHOLAY_TEST_IMPORT!;
@@ -835,6 +837,7 @@ test("closing the panel closes the door the extension opened", async () => {
 
 export async function run() {
   const failed: string[] = [];
+  const skipped: string[] = [];
   for (const t of tests) {
     const started = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -847,6 +850,11 @@ export async function run() {
       ]);
       console.log(`  ✔ ${t.name} (${Date.now() - started} ms)`);
     } catch (e: any) {
+      if (e instanceof Skipped) {
+        skipped.push(t.name);
+        console.log(`  - ${t.name} (skipped after ${Date.now() - started} ms: ${e.message})`);
+        continue;
+      }
       failed.push(t.name);
       console.log(`  ✖ ${t.name}\n    ${String(e?.stack ?? e).split("\n").join("\n    ")}`);
     } finally {
@@ -854,6 +862,7 @@ export async function run() {
     }
   }
   client?.close();
-  console.log(`${tests.length - failed.length} passed, ${failed.length} failed`);
+  console.log(`${tests.length - failed.length - skipped.length} passed, ${skipped.length} skipped, ${failed.length} failed`);
+  if (skipped.length) console.log(`skipped (not checked on this system): ${skipped.join("; ")}`);
   if (failed.length) throw new Error(`${failed.length} integration tests failed: ${failed.join("; ")}`);
 }
