@@ -1,4 +1,4 @@
-// Builds the panel (`@scholay-workbench/panel`, github.com/scholay-workbench/workbench-web, docs/embedding.md) from
+// Builds the panel (`@scholay-workbench/panel`, github.com/scholay-academic/workbench-web, docs/embedding.md) from
 // a checkout of that repository and copies what the extension uses into `vendor/panel/`: the webview build
 // (`dist/webview/`), the function that makes its page (`dist/webview-html.js`), the licences and the embedding
 // documents. The browser's page (`dist/app.js`, `dist/index.html`) is left out: the extension never serves it.
@@ -31,7 +31,7 @@ try {
 }
 const publicRepo = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)scholay-workbench\/workbench-web(?:\.git)?\/?$/;
 if (!remotes.some((r) => publicRepo.test(r))) {
-  console.error(`${from} is not a checkout of github.com/scholay-workbench/workbench-web (its remotes: ${[...new Set(remotes)].join(", ") || "none"}).`);
+  console.error(`${from} is not a checkout of github.com/scholay-academic/workbench-web (its remotes: ${[...new Set(remotes)].join(", ") || "none"}).`);
   process.exit(1);
 }
 const commit = git("rev-parse", "HEAD");
@@ -71,7 +71,7 @@ try {
     path.join(to, "SOURCE.txt"),
     [
       `@scholay-workbench/panel ${pkg.version}, built by scripts/sync-panel.mjs (the panel's own pack:panel) from`,
-      `https://github.com/scholay-workbench/workbench-web at ${commit}.`,
+      `https://github.com/scholay-academic/workbench-web at ${commit}.`,
       "Only what the VS Code extension uses is kept: the webview build, webview-html, the licences and docs/.",
       "",
     ].join("\n"),
