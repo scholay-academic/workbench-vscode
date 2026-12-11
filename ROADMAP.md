@@ -4,8 +4,8 @@ No dates are promised.
 
 ## Depends on
 
-- The local service of the main repository (line B of [workbench/ROADMAP.md](https://github.com/scholay-workbench/workbench/blob/main/ROADMAP.md)).
-- The panel ([workbench-web](https://github.com/scholay-workbench/workbench-web)), embedded in a webview (W5).
+- The local service of the main repository (line B of [workbench/ROADMAP.md](https://github.com/scholay-academic/workbench/blob/main/ROADMAP.md)).
+- The panel ([workbench-web](https://github.com/scholay-academic/workbench-web)), embedded in a webview (W5).
 
 ## Status
 

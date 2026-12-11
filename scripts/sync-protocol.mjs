@@ -5,7 +5,7 @@
 //
 //   npm run sync:protocol -- <the public workbench checkout, or its packages/protocol>
 //
-// The checkout must be of the public repository, github.com/scholay-workbench/workbench: this repository is public,
+// The checkout must be of the public repository, github.com/scholay-academic/workbench: this repository is public,
 // and what it holds is made from public sources only. A checkout none of whose git remotes is that repository is
 // refused.
 //
@@ -40,7 +40,7 @@ try {
 }
 const publicRepo = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)scholay-workbench\/workbench(?:\.git)?\/?$/;
 if (!remotes.some((r) => publicRepo.test(r))) {
-  console.error(`${from} is not a checkout of github.com/scholay-workbench/workbench (its remotes: ${[...new Set(remotes)].join(", ") || "none"}). Give the public checkout.`);
+  console.error(`${from} is not a checkout of github.com/scholay-academic/workbench (its remotes: ${[...new Set(remotes)].join(", ") || "none"}). Give the public checkout.`);
   process.exit(1);
 }
 const pkg = JSON.parse(fs.readFileSync(path.join(from, "package.json"), "utf8"));
@@ -73,7 +73,7 @@ try {
     path.join(to, "LICENSE"),
     [
       `This folder is @scholay-workbench/protocol ${pkg.version}, built from packages/protocol of`,
-      `https://github.com/scholay-workbench/workbench at ${commit}${dirty ? " (with changes not committed)" : ""}`,
+      `https://github.com/scholay-academic/workbench at ${commit}${dirty ? " (with changes not committed)" : ""}`,
       "by scripts/sync-protocol.mjs. It is that repository's work, under its licence:",
       "",
       licence.trim() || "MIT (see the main repository's LICENSE).",
