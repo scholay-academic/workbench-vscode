@@ -65,13 +65,20 @@ jobs:
       - if: runner.os == 'Windows'
         run: choco install pandoc poppler -y --no-progress
       # TeX Live from CTAN's own installer, into C:\texlive, with scheme-basic, XeLaTeX, latexmk and TeX Live's Perl.
+      # CTAN's own address sends each request to some mirror, and a mirror now and then answers a runner with a
+      # verification page in place of the file. So the addresses below are tried in turn, the installer and every
+      # package from the same one, until one gives a whole installation (as the main repository's CI does).
       - if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          TEXLIVE_MIRRORS: >-
+            https://mirror.ctan.org
+            https://mirrors.mit.edu/CTAN
+            https://ctan.math.illinois.edu
+            https://mirrors.rit.edu/CTAN
         run: |
           $t = $env:RUNNER_TEMP
-          Invoke-WebRequest https://mirror.ctan.org/systems/texlive/tlnet/install-tl.zip -OutFile "$t\install-tl.zip"
-          Expand-Archive "$t\install-tl.zip" -DestinationPath "$t\itl"
-          $dir = (Get-ChildItem "$t\itl" -Directory | Select-Object -First 1).FullName
+          $tlmgr = 'C:\texlive\bin\windows\tlmgr.bat'
           @(
             'selected_scheme scheme-basic',
             'TEXDIR C:/texlive',
@@ -82,11 +89,32 @@ jobs:
             'tlpdbopt_install_docfiles 0',
             'tlpdbopt_install_srcfiles 0'
           ) | Set-Content "$t\tl.profile"
-          & "$dir\install-tl-windows.bat" -no-gui -no-interaction -profile "$t\tl.profile"
-          if (-not (Test-Path C:\texlive\bin\windows\tlmgr.bat)) { throw "TeX Live was not installed" }
-          & C:\texlive\bin\windows\tlmgr.bat install xetex latexmk tlperl.windows
-          # What the paper template loads, beyond scheme-basic (as the main repository's CI installs it).
-          & C:\texlive\bin\windows\tlmgr.bat install xcolor geometry setspace footnotehyper bookmark xurl booktabs etoolbox unicode-math fontspec lm lm-math parskip upquote microtype xecjk caption float
+          $packages = @(
+            'xetex', 'latexmk', 'tlperl.windows',
+            # What the paper template loads, beyond scheme-basic (as the main repository's CI installs it).
+            'xcolor', 'geometry', 'setspace', 'footnotehyper', 'bookmark', 'xurl', 'booktabs', 'etoolbox', 'unicode-math',
+            'fontspec', 'lm', 'lm-math', 'parskip', 'upquote', 'microtype', 'xecjk', 'caption', 'float'
+          )
+          $installed = $false
+          foreach ($mirror in $env:TEXLIVE_MIRRORS -split '\s+' | Where-Object { $_ }) {
+            $repository = "$mirror/systems/texlive/tlnet"
+            try {
+              Remove-Item "$t\install-tl.zip", "$t\itl", C:\texlive -Recurse -Force -ErrorAction SilentlyContinue
+              Invoke-WebRequest "$repository/install-tl.zip" -OutFile "$t\install-tl.zip"
+              Expand-Archive "$t\install-tl.zip" -DestinationPath "$t\itl"
+              $dir = (Get-ChildItem "$t\itl" -Directory | Select-Object -First 1).FullName
+              & "$dir\install-tl-windows.bat" -no-gui -no-interaction -profile "$t\tl.profile" -repository $repository
+              if (-not (Test-Path $tlmgr)) { throw "the installer left no tlmgr" }
+              & $tlmgr install @packages
+              if ($LASTEXITCODE -ne 0) { throw "tlmgr install ended with $LASTEXITCODE" }
+              Write-Host "TeX Live installed from $repository"
+              $installed = $true
+              break
+            } catch {
+              Write-Host "::warning::TeX Live from $repository failed: $($_.Exception.Message.Split("`n")[0])"
+            }
+          }
+          if (-not $installed) { throw "TeX Live was not installed from any of: $env:TEXLIVE_MIRRORS" }
           "C:\texlive\bin\windows" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: The engine, built from source
         working-directory: workbench
