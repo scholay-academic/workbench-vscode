@@ -29,7 +29,7 @@ try {
 } catch {
   // Not a git checkout: refused below.
 }
-const publicRepo = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)scholay-workbench\/workbench-web(?:\.git)?\/?$/;
+const publicRepo = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)scholay-academic\/workbench-web(?:\.git)?\/?$/;
 if (!remotes.some((r) => publicRepo.test(r))) {
   console.error(`${from} is not a checkout of github.com/scholay-academic/workbench-web (its remotes: ${[...new Set(remotes)].join(", ") || "none"}).`);
   process.exit(1);
